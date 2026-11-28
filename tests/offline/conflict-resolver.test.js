@@ -18,6 +18,7 @@ beforeEach(async () => {
     await cache.putItems('password', 's1', [{id: 'p1', label: 'local', revision: 2}], 'conflict');
     await store.put('conflicts', {
         key: 's1/password/p1', serverId: 's1', itemType: 'password', itemId: 'p1',
+        path: '1.0/password/update', method: 'PATCH',
         local: {id: 'p1', label: 'local', revision: 2}, remote: null, detectedAt: 1000
     });
 });
@@ -85,5 +86,87 @@ describe('ConflictResolver', () => {
         await expect(resolver.resolve('s1', 'password', 'p1', 'merge')).rejects.toThrow(/policy/i);
 
         expect((await store.getAllByServer('conflicts', 's1')).length).toBe(1);
+    });
+
+    it('re-queues the original delete for keep-local without dropping the cached content', async () => {
+        await cache.putItems('password', 's1', [{id: 'p1', label: 'local', password: 'secret', revision: 1}], 'conflict');
+        await store.put('conflicts', {
+            key: 's1/password/p1', serverId: 's1', itemType: 'password', itemId: 'p1',
+            path: '1.0/password/delete', method: 'DELETE',
+            local: {id: 'p1', revision: 1}, remote: null, detectedAt: 1000
+        });
+
+        let result = await resolver.resolve('s1', 'password', 'p1', 'keep-local');
+
+        expect(result.resolved).toBe(true);
+        let mutations = await store.getAllByServer('mutations', 's1');
+        expect(mutations.length).toBe(1);
+        expect(mutations[0].path).toBe('1.0/password/delete');
+        expect(mutations[0].method).toBe('DELETE');
+        expect(mutations[0].body).toEqual({id: 'p1', revision: 5});
+
+        let record = await cache.getRecord('password', 's1', 'p1');
+        expect(record.localState).toBe('pending');
+        expect(record.data.label).toBe('local');
+        expect(record.data.password).toBe('secret');
+    });
+
+    it('refuses to duplicate a delete conflict and keeps the conflict', async () => {
+        await store.put('conflicts', {
+            key: 's1/password/p1', serverId: 's1', itemType: 'password', itemId: 'p1',
+            path: '1.0/password/delete', method: 'DELETE',
+            local: {id: 'p1', revision: 1}, remote: null, detectedAt: 1000
+        });
+
+        await expect(resolver.resolve('s1', 'password', 'p1', 'duplicate')).rejects.toThrow(/delete\/restore/);
+
+        expect((await store.getAllByServer('conflicts', 's1')).length).toBe(1);
+        expect((await store.getAllByServer('mutations', 's1')).length).toBe(0);
+    });
+
+    it('keeps the conflict when the remote lookup returns nothing', async () => {
+        fetchRemote.mockResolvedValue(null);
+
+        for(let policy of ['keep-local', 'keep-server', 'duplicate']) {
+            expect(await resolver.resolve('s1', 'password', 'p1', policy)).toEqual({resolved: false});
+        }
+
+        expect((await store.getAllByServer('conflicts', 's1')).length).toBe(1);
+        expect((await store.getAllByServer('mutations', 's1')).length).toBe(0);
+
+        let record = await cache.getRecord('password', 's1', 'p1');
+        expect(record.localState).toBe('conflict');
+        expect(record.data.label).toBe('local');
+    });
+
+    it('keeps the conflict when the remote item has a different id', async () => {
+        fetchRemote.mockResolvedValue({id: 'other', label: 'server', revision: 5});
+
+        let result = await resolver.resolve('s1', 'password', 'p1', 'keep-server');
+
+        expect(result).toEqual({resolved: false});
+        expect((await store.getAllByServer('conflicts', 's1')).length).toBe(1);
+
+        let record = await cache.getRecord('password', 's1', 'p1');
+        expect(record.localState).toBe('conflict');
+        expect(record.data.label).toBe('local');
+    });
+
+    it('runs only one of two concurrent resolutions for the same item', async () => {
+        let [first, second] = await Promise.all([
+            resolver.resolve('s1', 'password', 'p1', 'keep-local'),
+            resolver.resolve('s1', 'password', 'p1', 'keep-local')
+        ]);
+
+        expect([first.resolved, second.resolved]).toEqual([true, false]);
+        expect((await store.getAllByServer('mutations', 's1')).length).toBe(1);
+    });
+
+    it('tags the queued mutation with a numeric sequence', async () => {
+        await resolver.resolve('s1', 'password', 'p1', 'keep-local');
+
+        let [mutation] = await store.getAllByServer('mutations', 's1');
+
+        expect(typeof mutation.sequence).toBe('number');
     });
 });

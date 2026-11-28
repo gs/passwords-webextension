@@ -59,6 +59,18 @@ describe('MutationQueue', () => {
         expect(await queue.pendingCount('s1')).toBe(0);
     });
 
+    it('records the conflicting operation and method with the conflict', async () => {
+        await queue.enqueue({serverId: 's1', path: '1.0/password/delete', method: 'DELETE', body: {id: 'p1', revision: 1}});
+        send.mockImplementation(async () => { throw {status: 409, message: 'Conflict'}; });
+
+        await queue.replay('s1');
+
+        let [conflict] = await store.getAllByServer('conflicts', 's1');
+
+        expect(conflict.path).toBe('1.0/password/delete');
+        expect(conflict.method).toBe('DELETE');
+    });
+
     it('keeps the cached item and marks it conflicted', async () => {
         await cache.putItems('password', 's1', [{id: 'p1', label: 'local', revision: 1}], 'pending');
         await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {id: 'p1', revision: 1}});

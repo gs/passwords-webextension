@@ -206,6 +206,8 @@ export default class MutationQueue {
             serverId,
             itemType  : type,
             itemId    : id,
+            path      : record.path,
+            method    : record.method,
             local     : body,
             remote    : null,
             detectedAt: this._now()
