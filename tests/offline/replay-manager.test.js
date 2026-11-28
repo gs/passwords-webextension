@@ -56,6 +56,48 @@ describe('ReplayManager', () => {
         expect(replay).toHaveBeenCalledWith('s1');
     });
 
+    it('leaves offline mode after a fully successful replay', async () => {
+        let leaveOffline = vi.fn(async () => {});
+        let manager = new ReplayManager({
+            queue    : {replay: async () => ({sent: 2, failed: 0, conflicts: 0, dead: 0})},
+            servers  : async () => [{getId: () => 's1'}],
+            subscribe: vi.fn(),
+            service  : {leaveOffline}
+        });
+
+        await manager.run();
+
+        expect(leaveOffline).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps offline mode when a replay failed', async () => {
+        let leaveOffline = vi.fn(async () => {});
+        let manager = new ReplayManager({
+            queue    : {replay: async () => ({sent: 1, failed: 1, conflicts: 0, dead: 0})},
+            servers  : async () => [{getId: () => 's1'}],
+            subscribe: vi.fn(),
+            service  : {leaveOffline}
+        });
+
+        await manager.run();
+
+        expect(leaveOffline).not.toHaveBeenCalled();
+    });
+
+    it('does not leave offline mode when nothing was sent', async () => {
+        let leaveOffline = vi.fn(async () => {});
+        let manager = new ReplayManager({
+            queue    : {replay: async () => ({sent: 0, failed: 0, conflicts: 0, dead: 0})},
+            servers  : async () => [{getId: () => 's1'}],
+            subscribe: vi.fn(),
+            service  : {leaveOffline}
+        });
+
+        await manager.run();
+
+        expect(leaveOffline).not.toHaveBeenCalled();
+    });
+
     it('sums failed and dead letters of every server', async () => {
         let results = {s1: {sent: 1, failed: 2, conflicts: 1, dead: 1}, s2: {sent: 0, failed: 1, conflicts: 0}};
         let manager = new ReplayManager({

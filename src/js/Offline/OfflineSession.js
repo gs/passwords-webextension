@@ -2,6 +2,11 @@
 // authorisation queue, so every readiness wait gives up instead of hanging.
 const READY_TIMEOUT = 2000;
 
+// Keychains imported from the unlock material stay keyed with the throwaway session password for their whole
+// lifetime. They are tracked by object identity because the manager creates one OfflineSession per call while
+// the client keeps the same live keychain.
+const materialKeychains = new WeakSet();
+
 function randomPassword() {
     let bytes = crypto.getRandomValues(new Uint8Array(32));
 
@@ -51,6 +56,7 @@ class OfflineSession {
             // Material that no longer imports is worthless; dropping it makes the next attempt ask for the
             // password instead of retrying the same broken copy forever.
             if(keychain === null) await this._service.clearUnlock(serverId);
+            else materialKeychains.add(keychain);
         }
 
         if(keychain === null && password !== null && password !== '') {
@@ -89,6 +95,12 @@ class OfflineSession {
         if(!await this._within(() => keychain.ready())) return;
 
         let serverId = client.getServer().getId();
+
+        if(materialKeychains.has(keychain)) {
+            console.warn('Skipped caching a keychain unlocked with the session password', serverId);
+
+            return;
+        }
 
         if(keychain.listKeys().length === 0) {
             console.warn('Skipped caching an empty keychain', serverId);

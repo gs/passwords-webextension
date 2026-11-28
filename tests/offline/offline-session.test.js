@@ -163,6 +163,49 @@ describe('unlock', () => {
         expect(await session.unlock(client, PASSWORD)).toBe(true);
     });
 
+    it('does not cache a keychain left keyed with the unlock material password', async () => {
+        let first = realClient(),
+            {text} = await makeKeychain(first),
+            cache = fakeCache(text),
+            service = fakeService();
+
+        await new OfflineSession({cache, service}).unlock(first, PASSWORD);
+
+        let second = realClient(),
+            session = new OfflineSession({cache, service}),
+            warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+        expect(await session.unlock(second, null)).toBe(true);
+
+        // The manager creates a new session for the cache write, so the guard must follow the live keychain.
+        await new OfflineSession({cache, service}).cacheKeychain(second);
+
+        expect(cache.setKeychain).not.toHaveBeenCalled();
+        expect(await cache.getKeychain(SERVER_ID)).toBe(text);
+        expect(warn).toHaveBeenCalled();
+        warn.mockRestore();
+    });
+
+    it('caches again after a password unlock replaced the material keychain', async () => {
+        let first = realClient(),
+            {text} = await makeKeychain(first),
+            cache = fakeCache(text),
+            service = fakeService(),
+            session = new OfflineSession({cache, service});
+
+        await session.unlock(first, PASSWORD);
+        await session.unlock(realClient(), null);
+        await service.clearUnlock(SERVER_ID);
+
+        let third = realClient();
+
+        expect(await session.unlock(third, PASSWORD)).toBe(true);
+
+        await session.cacheKeychain(third);
+
+        expect(cache.setKeychain).toHaveBeenCalledWith(SERVER_ID, expect.any(String));
+    });
+
     it('reports false when there is no cached keychain', async () => {
         let client = realClient(),
             service = fakeService({text: 'unused', password: 'unused'});

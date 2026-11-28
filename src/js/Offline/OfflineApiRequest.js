@@ -76,6 +76,7 @@ async function writeCache(meta, response, deps) {
         await deps.cache.putItems(typeOf(meta.path), meta.serverId, items);
 
         if(meta.path.endsWith('/list')) {
+            await deps.cache.touch(meta.serverId);
             await deps.cache.prune(typeOf(meta.path), meta.serverId, items.map((item) => item.id));
         }
     } catch(error) {

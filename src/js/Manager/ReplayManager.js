@@ -46,6 +46,16 @@ class ReplayManager {
             result.dead += partial.dead ?? 0;
         }
 
+        // Replay bypasses the offline request wrapper, so a fully drained queue is the only proof in this
+        // context that the server is reachable and the cached reads can be served from the network again.
+        if(result.failed === 0 && result.sent > 0 && typeof this._service?.leaveOffline === 'function') {
+            try {
+                await this._service.leaveOffline();
+            } catch(error) {
+                ErrorManager.logError(error);
+            }
+        }
+
         return result;
     }
 

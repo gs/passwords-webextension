@@ -43,9 +43,6 @@ export default class VaultCache {
                 }
             );
         }
-
-        // Only a server response proves a completed sync; local pending writes must not satisfy hasSync().
-        if(localState === 'synced') await this._touch(serverId);
     }
 
     async prune(type, serverId, ids) {
@@ -141,7 +138,7 @@ export default class VaultCache {
         return record?.lastSync != null;
     }
 
-    async _touch(serverId) {
+    async touch(serverId) {
         let record = (await this._store.get('meta', serverId)) ?? {key: serverId, serverId};
 
         record.lastSync = this._now();

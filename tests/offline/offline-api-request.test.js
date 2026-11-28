@@ -10,11 +10,13 @@ beforeEach(() => {
     service = {offline: false, enterOffline: vi.fn(), leaveOffline: vi.fn()};
     cache = {
         items   : new Map(),
+        synced  : new Set(),
         putItems: vi.fn(async (type, sid, items) => { cache.items.set(`${sid}/${type}`, items); }),
         getItems: vi.fn(async (type, sid) => cache.items.get(`${sid}/${type}`) ?? []),
         getItem : vi.fn(async (type, sid, id) => (cache.items.get(`${sid}/${type}`) ?? []).find((i) => i.id === id) ?? null),
         getRecord: vi.fn(async () => null),
-        hasSync : vi.fn(async () => false),
+        touch   : vi.fn(async (sid) => { cache.synced.add(sid); }),
+        hasSync : vi.fn(async (sid) => cache.synced.has(sid)),
         prune   : vi.fn(async () => 0)
     };
     queue = {enqueue: vi.fn()};
@@ -41,7 +43,35 @@ describe('handle online', () => {
 
         expect(await response.json()).toEqual(ITEMS);
         expect(cache.putItems).toHaveBeenCalledWith('password', serverId, ITEMS);
+        expect(cache.touch).toHaveBeenCalledWith(serverId);
+        expect(await cache.hasSync(serverId)).toBe(true);
         expect(cache.prune).toHaveBeenCalledWith('password', serverId, ['p1']);
+    });
+
+    it('does not mark the server as synced from a show response', async () => {
+        let send = vi.fn(async () => new Response(JSON.stringify(ITEMS[0]), {
+            status: 200, headers: {'content-type': 'application/json'}
+        }));
+
+        await handle({serverId, path: '1.0/password/show', body: {id: 'p1'}}, 'u', {}, send, deps);
+
+        expect(cache.putItems).toHaveBeenCalledWith('password', serverId, [ITEMS[0]]);
+        expect(cache.touch).not.toHaveBeenCalled();
+        expect(await cache.hasSync(serverId)).toBe(false);
+    });
+
+    it('marks the server as synced only for a list response', async () => {
+        let send = vi.fn(async () => new Response(JSON.stringify(ITEMS), {
+            status: 200, headers: {'content-type': 'application/json'}
+        }));
+
+        await handle({serverId, path: '1.0/password/find'}, 'u', {}, send, deps);
+
+        expect(cache.touch).not.toHaveBeenCalled();
+
+        await handle({serverId, path: '1.0/password/list'}, 'u', {}, send, deps);
+
+        expect(cache.touch).toHaveBeenCalledWith(serverId);
     });
 
     it('does not prune on show', async () => {

@@ -72,7 +72,9 @@ export default class MutationQueue {
     }
 
     async pendingCount(serverId) {
-        return (await this.list(serverId)).length;
+        let records = await this.list(serverId);
+
+        return records.filter((record) => record.state !== STATE_DEAD).length;
     }
 
     async replay(serverId) {
@@ -145,6 +147,10 @@ export default class MutationQueue {
                             if(type !== null && typeof id === 'string') {
                                 await this._cache.setLocalState(type, serverId, id, STATE_DEAD);
                             }
+
+                            // A dead letter is a write the server rejected for good, so it is kept as a
+                            // conflict even though a later replay will never send it again.
+                            await this._recordConflict(serverId, record, body, true);
                         } catch(error) {
                             console.warn('Offline queue dead-letter bookkeeping failed', error);
                         }
@@ -196,12 +202,17 @@ export default class MutationQueue {
         }
     }
 
-    async _recordConflict(serverId, record, body) {
+    async _recordConflict(serverId, record, body, dead = false) {
         let type = typeOf(record.path),
-            id = body?.id ?? record.key;
+            id = body?.id ?? record.key,
+            key = `${serverId}/${type}/${id}`;
+
+        // A write that dead-letters after a conflict was already recorded must not overwrite the
+        // conflicting local data the user can still resolve.
+        if(dead && (await this._store.get('conflicts', key)) !== null) return;
 
         await this._store.put('conflicts', {
-            key       : `${serverId}/${type}/${id}`,
+            key,
             serverId,
             itemType  : type,
             itemId    : id,
@@ -209,10 +220,12 @@ export default class MutationQueue {
             method    : record.method,
             local     : body,
             remote    : null,
-            detectedAt: this._now()
+            detectedAt: this._now(),
+            ...(dead ? {dead: true} : {})
         });
 
-        if(type !== null && typeof body?.id === 'string') {
+        // The dead state is already written by the caller; the conflict marker must not replace it.
+        if(!dead && type !== null && typeof body?.id === 'string') {
             await this._cache.setLocalState(type, serverId, body.id, STATE_CONFLICT);
         }
     }

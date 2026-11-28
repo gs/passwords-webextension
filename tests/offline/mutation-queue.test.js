@@ -164,6 +164,65 @@ describe('MutationQueue', () => {
         expect(send).toHaveBeenCalledTimes(MAX_ATTEMPTS);
     });
 
+    it('does not count a dead-lettered write as pending and records it as a conflict', async () => {
+        await cache.putItems('password', 's1', [{id: 'p1', label: 'local', revision: 1}], 'pending');
+        await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {id: 'p1', revision: 1}});
+        send.mockImplementation(async () => { throw {status: 400, message: 'Bad request'}; });
+
+        for(let i = 0; i < MAX_ATTEMPTS; i++) await queue.replay('s1');
+
+        let [conflict] = await store.getAllByServer('conflicts', 's1');
+
+        expect(await queue.pendingCount('s1')).toBe(0);
+        expect(conflict).toMatchObject({
+            key     : 's1/password/p1',
+            serverId: 's1',
+            itemType: 'password',
+            itemId  : 'p1',
+            local   : {id: 'p1', revision: 1},
+            dead    : true
+        });
+    });
+
+    it('keeps an existing conflict when dead-lettering the same item', async () => {
+        await store.put('conflicts', {
+            key       : 's1/password/p1',
+            serverId  : 's1',
+            itemType  : 'password',
+            itemId    : 'p1',
+            local     : {id: 'p1', label: 'existing'},
+            remote    : null,
+            detectedAt: 1
+        });
+        await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {id: 'p1', revision: 1}});
+        send.mockImplementation(async () => { throw {status: 400, message: 'Bad request'}; });
+
+        for(let i = 0; i < MAX_ATTEMPTS; i++) await queue.replay('s1');
+
+        let [conflict] = await store.getAllByServer('conflicts', 's1');
+
+        expect(conflict.local).toEqual({id: 'p1', label: 'existing'});
+        expect(conflict.dead).toBeUndefined();
+    });
+
+    it('counts the live records next to a dead-lettered one', async () => {
+        await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {id: 'p1', label: 'a'}});
+        clock = 1001;
+        await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {id: 'p2', label: 'b'}});
+        send.mockImplementation(async (serverId, path, method, body) => {
+            if(body.label === 'a') throw {status: 400, message: 'Bad request'};
+
+            throw {status: 503, message: 'Service unavailable'};
+        });
+
+        for(let i = 0; i < MAX_ATTEMPTS; i++) await queue.replay('s1');
+
+        let records = await queue.list('s1');
+
+        expect(records.map((record) => record.state)).toEqual(['dead', 'pending']);
+        expect(await queue.pendingCount('s1')).toBe(1);
+    });
+
     it('keeps the write queued without burning an attempt on a server error', async () => {
         await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {id: 'p1'}});
         send.mockImplementation(async () => { throw {status: 503, message: 'Service unavailable'}; });
