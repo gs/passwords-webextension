@@ -2020,51 +2020,203 @@ Expected: FAIL — `Failed to resolve import "@js/Offline/OfflineSession"`.
 `src/js/Offline/OfflineSession.js`:
 
 ```js
+// libsodium is initialised lazily inside the client library. A wait that never settles would stall the
+// authorisation queue, so every readiness wait gives up instead of hanging.
+const READY_TIMEOUT = 2000;
+
+function randomPassword() {
+    let bytes = crypto.getRandomValues(new Uint8Array(32));
+
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
 class OfflineSession {
 
+    /**
+     *
+     * @param {VaultCache} cache
+     * @param {OfflineService} service
+     */
     constructor({cache, service}) {
         this._cache = cache;
         this._service = service;
     }
 
+    /**
+     *
+     * @param {String} serverId
+     * @return {Promise<Boolean>}
+     */
     async canUnlockOffline(serverId) {
         return (await this._cache.getKeychain(serverId)) !== null;
     }
 
+    /**
+     * Unlocks the cached keychain of the server, either with a password or with the unlock material that a
+     * previous password unlock stored for the current session.
+     *
+     * @param {PasswordsClient} client
+     * @param {(String|null)} password
+     * @return {Promise<Boolean>}
+     */
     async unlock(client, password = null) {
         let serverId = client.getServer().getId(),
-            keychain = await this._cache.getKeychain(serverId);
+            text     = await this._cache.getKeychain(serverId);
+
+        if(text === null) return false;
+
+        let material = await this._service.getUnlock(serverId) ?? null,
+            keychain = null;
+
+        if(material !== null) {
+            keychain = await this._import(client, material.text, material.password);
+            // Material that no longer imports is worthless; dropping it makes the next attempt ask for the
+            // password instead of retrying the same broken copy forever.
+            if(keychain === null) await this._service.clearUnlock(serverId);
+        }
+
+        if(keychain === null && password !== null && password !== '') {
+            keychain = await this._import(client, text, password);
+            if(keychain !== null && !await this._storeUnlock(serverId, keychain, password)) return false;
+        }
 
         if(keychain === null) return false;
 
-        let keys = await this._service.getUnlock(serverId);
-        if(keys === null && (password === null || password === '')) return false;
+        let encryption = client.getCseV1Encryption();
+        encryption.setKeychain(keychain);
 
-        try {
-            client.getDefaultEncryption().setKeychain(keychain, password);
-        } catch(e) {
-            return false;
-        }
+        if(!await this._within(() => encryption.ready())) return false;
 
         client.getSession().setAuthorized(true);
 
-        if(keys === null && password !== null) {
-            await this._service.setUnlock(serverId, client.getDefaultEncryption().keys, this._service.unlockTtl());
+        return true;
+    }
+
+    /**
+     * Stores the keychain of an authorised client, so the vault can be unlocked without the server later.
+     *
+     * @param {PasswordsClient} client
+     * @param {(String|null)} password not used: the client re-encrypts the keychain with the password it was
+     *                                      imported with, so `export()` needs no password from the caller
+     * @return {Promise<void>}
+     */
+    async cacheKeychain(client, password = null) {
+        let keychain = client.getCseV1Encryption().getKeychain();
+
+        if(keychain === null) return;
+
+        // The online keychain imports its text from a sodium microtask. Exporting before that import
+        // finished would cache a keychain without keys, so wait for the keychain instead of the encryption
+        // service, which is ready before the import runs.
+        if(!await this._within(() => keychain.ready())) return;
+
+        let serverId = client.getServer().getId();
+
+        if(keychain.listKeys().length === 0) {
+            console.warn('Skipped caching an empty keychain', serverId);
+
+            return;
+        }
+
+        await this._cache.setKeychain(serverId, keychain.export());
+
+        // A freshly cached keychain supersedes any unlock shortcut: after a new authorisation the keychain
+        // may hold keys that the stored copy does not know, and restoring it would hide the newest items.
+        await this._service.clearUnlock(serverId);
+    }
+
+    /**
+     * The client library imports keychains from its own sodium scheduler, which turns a wrong password into
+     * an unhandled rejection and a keychain that never becomes ready. Importing synchronously once sodium is
+     * up gives a deterministic answer: a wrong password throws and the caller gets null.
+     *
+     * @param {PasswordsClient} client
+     * @param {(String|null)} text
+     * @param {(String|null)} password
+     * @return {Promise<(CSEv1Keychain|null)>}
+     * @private
+     */
+    async _import(client, text, password) {
+        if(!await this._within(() => client.getClass('service.encryption').ready())) return null;
+
+        try {
+            let keychain = client.getClass('keychain.csev1', null, password);
+            keychain.import(text);
+
+            return keychain;
+        } catch(e) {
+            return null;
+        }
+    }
+
+    /**
+     * Keeps a copy of the unlocked keychain that can be imported without the user password for one unlock
+     * TTL. The keychain is re-keyed to a throwaway session password for the export and re-keyed back in
+     * `finally`: a keychain left under a password nobody knows could never produce a usable keychain text
+     * again, so that case drops the unlock material and refuses the unlock.
+     *
+     * @param {String} serverId
+     * @param {CSEv1Keychain} keychain
+     * @param {String} password
+     * @return {Promise<Boolean>}
+     * @private
+     */
+    async _storeUnlock(serverId, keychain, password) {
+        let sessionPassword = randomPassword(),
+            text            = null,
+            restored        = false;
+
+        try {
+            keychain.setPassword(sessionPassword);
+            text = keychain.export();
+        } catch(e) {
+            // A failed export only costs the unlock shortcut; the imported keychain itself is intact.
+            text = null;
+        } finally {
+            try {
+                keychain.setPassword(password);
+                restored = true;
+            } catch(e) {}
+        }
+
+        if(!restored) {
+            await this._service.clearUnlock(serverId);
+
+            return false;
+        }
+
+        if(text === null) return true;
+
+        try {
+            await this._service.setUnlock(serverId, {text, password: sessionPassword}, this._service.unlockTtl());
+        } catch(e) {
+            // Losing the shortcut only costs the user another password prompt.
         }
 
         return true;
     }
 
-    async cacheKeychain(client, password) {
-        let encryption = client.getDefaultEncryption();
-        if(!encryption.enabled) return;
+    /**
+     * libsodium is initialised lazily inside the client library and the encryption turns ready from a
+     * microtask, so both waits are bounded: a wait that never settles would stall the authorisation queue.
+     *
+     * @param {Function} callback
+     * @return {Promise<Boolean>}
+     * @private
+     */
+    async _within(callback) {
+        let timer   = null,
+            timeout = new Promise((resolve) => {
+                timer = setTimeout(() => resolve(false), READY_TIMEOUT);
+            });
 
-        await this._cache.setKeychain(client.getServer().getId(), encryption.getKeychain(password, true));
-        await this._service.setUnlock(
-            client.getServer().getId(),
-            encryption.keys,
-            this._service.unlockTtl()
-        );
+        try {
+            return await Promise.race([Promise.resolve().then(callback).then(() => true), timeout]);
+        } catch(e) {
+            return false;
+        } finally {
+            clearTimeout(timer);
+        }
     }
 }
 
@@ -2082,16 +2234,11 @@ Expected: PASS — 3 testy.
 W `src/js/Manager/ServerManager.js`, w `addServer()` po nieudanej autoryzacji dodaj fallback offline. Konkretnie: w miejscu, gdzie wywoływane jest `authHelper.authorize()` i wynik jest `false`, wstaw:
 
 ```js
-if(!await authHelper.authorize()) {
-    let offline = new OfflineSession({cache: (await OfflineDependencies.create()).cache, service: OfflineService});
-
-    if(await offline.canUnlockOffline(server.getId())) {
-        OfflineService.enterOffline('no-session');
-        await this._authQueue.push(this._makeOfflineAuthItem(server));
-    }
-
-    return;
-}
+// Zrealizowane w ServerManager.addServer()/._addOfflineServer(): gdy requirement check
+// albo autoryzacja nie przejdzie, a OfflineService.offline jest true, próbujemy
+// odblokowania z cache (najpierw fast path z TTL, potem prompt o hasło z pętlą ponowień),
+// a po sukcesie registerOfflineServer() ustawia status, _servers, _authState i emituje
+// 'server:added'. Usunięcie serwera czyści cache przez _purgeOfflineData().
 ```
 
 `_makeOfflineAuthItem(server)` tworzy `AuthorisationItem` z `setTask({server: server.getId(), label: server.getLabel(), password: true, offline: true, token: false, providers: []})`, a UI popupu (Task 12) po zebraniu hasła woła:
