@@ -1493,7 +1493,19 @@ Expected: FAIL — `Failed to resolve import "@js/Offline/ConflictResolver"`.
 `src/js/Offline/ConflictResolver.js`:
 
 ```js
-const STORE_BY_TYPE = {password: 'passwords', folder: 'folders', tag: 'tags'};
+const OPERATION_RE = /^1\.0\/(?:password|folder|tag)\/(create|update|delete|restore)$/;
+
+function operationOf(conflict) {
+    let match = OPERATION_RE.exec(conflict.path ?? '');
+
+    return match === null ? null : match[1];
+}
+
+// Delete and restore requests carry only id and revision, so a body without content fields cannot be used
+// to rebuild or duplicate the item.
+function hasContent(local) {
+    return local !== null && typeof local === 'object' && (local.label != null || local.password != null);
+}
 
 export default class ConflictResolver {
 
@@ -1501,6 +1513,7 @@ export default class ConflictResolver {
         this._store = store;
         this._cache = cache;
         this._fetchRemote = fetchRemote;
+        this._running = new Set();
     }
 
     async list(serverId) {
@@ -1508,55 +1521,118 @@ export default class ConflictResolver {
     }
 
     async resolve(serverId, itemType, itemId, policy) {
-        let key = `${serverId}/${itemType}/${itemId}`,
-            conflict = await this._store.get('conflicts', key);
+        let key = `${serverId}/${itemType}/${itemId}`;
 
-        if(conflict === null) return {resolved: false};
+        // A double click or a second context in this process would otherwise run the policy twice and
+        // enqueue the same write twice; the key is taken before the first await so the guard holds.
+        if(this._running.has(key)) return {resolved: false};
 
-        let remote = await this._fetchRemote(itemType, itemId);
+        this._running.add(key);
 
-        if(policy === 'keep-server') await this._keepServer(serverId, itemType, itemId, remote);
-        if(policy === 'keep-local') await this._keepLocal(serverId, itemType, conflict, remote);
-        if(policy === 'duplicate') await this._duplicate(serverId, itemType, itemId, conflict, remote);
+        try {
+            let conflict = await this._store.get('conflicts', key);
 
-        await this._store.delete('conflicts', key);
+            if(conflict === null) return {resolved: false};
 
-        return {resolved: true};
+            let remote = await this._fetchRemote(itemType, itemId);
+
+            // Without the server version nothing can be resolved, and resolving anyway would delete the
+            // conflict and mark the stale local data as synced.
+            if(!remote || typeof remote !== 'object' || remote.id !== itemId) {
+                return {resolved: false};
+            }
+
+            switch(policy) {
+                case 'keep-local':
+                    await this._keepLocal(serverId, itemType, itemId, conflict, remote);
+                    break;
+                case 'keep-server':
+                    await this._keepServer(serverId, itemType, itemId, remote);
+                    break;
+                case 'duplicate':
+                    await this._duplicate(serverId, itemType, itemId, conflict, remote);
+                    break;
+                default:
+                    // Falling through would delete the conflict without applying anything and lose the local data.
+                    throw new Error(`Unknown conflict policy ${policy}`);
+            }
+
+            await this._store.delete('conflicts', key);
+
+            return {resolved: true};
+        } finally {
+            this._running.delete(key);
+        }
     }
 
     async _keepServer(serverId, itemType, itemId, remote) {
         await this._cache.putItems(itemType, serverId, [remote], 'synced');
+
+        // putItems keeps a pending/conflict state even for a synced write, so accepting the server version
+        // has to clear the local state explicitly.
+        await this._cache.setLocalState(itemType, serverId, itemId, 'synced');
     }
 
-    async _keepLocal(serverId, itemType, conflict, remote) {
-        await this._store.put('mutations', {
-            key      : crypto.randomUUID(),
-            serverId,
-            path     : `1.0/${itemType}/update`,
-            method   : 'PATCH',
-            body     : {...conflict.local, revision: remote.revision},
-            attempts : 0,
-            state    : 'pending',
-            createdAt: Date.now()
-        });
-        await this._cache.putItems(itemType, serverId, [{...conflict.local, revision: remote.revision}], 'pending');
+    async _keepLocal(serverId, itemType, itemId, conflict, remote) {
+        let operation = operationOf(conflict);
+
+        // A delete/restore body has no content to update, and replaying it as the original operation is what
+        // makes the local intent win; rewriting it to an update would drop the deletion and upload nothing.
+        if(operation === 'delete' || operation === 'restore') {
+            // The remote revision is the base the server accepts, so it is what makes the queued write win.
+            await this._store.put(
+                'mutations',
+                this._mutation(serverId, conflict.path, conflict.method, {id: itemId, revision: remote.revision})
+            );
+            await this._cache.setLocalState(itemType, serverId, itemId, 'pending');
+
+            return;
+        }
+
+        let local = conflict.local ?? {},
+            body = {...local, id: itemId, revision: remote.revision};
+
+        await this._store.put('mutations', this._mutation(serverId, `1.0/${itemType}/update`, 'PATCH', body));
+
+        if(hasContent(local)) {
+            await this._cache.putItems(itemType, serverId, [body], 'pending');
+        } else {
+            // An older conflict without path, or a content-less update, must not overwrite the cached item
+            // with a body that would wipe its label, username and password.
+            await this._cache.setLocalState(itemType, serverId, itemId, 'pending');
+        }
     }
 
-    async _duplicate(serverId, itemType, conflict, remote) {
+    async _duplicate(serverId, itemType, itemId, conflict, remote) {
+        let operation = operationOf(conflict);
+
+        // The recorded body has no content for delete/restore, and duplicating a content-less body would post
+        // a blank item. Throwing before the conflict is deleted keeps it around for a usable policy.
+        if(operation === 'delete' || operation === 'restore' || !hasContent(conflict.local)) {
+            throw new Error('Cannot duplicate a delete/restore conflict');
+        }
+
         let copy = {...conflict.local, id: crypto.randomUUID(), revision: 1};
 
-        await this._store.put('mutations', {
-            key      : crypto.randomUUID(),
-            serverId,
-            path     : `1.0/${itemType}/create`,
-            method   : 'POST',
-            body     : copy,
-            attempts : 0,
-            state    : 'pending',
-            createdAt: Date.now()
-        });
+        await this._store.put('mutations', this._mutation(serverId, `1.0/${itemType}/create`, 'POST', copy));
         await this._cache.putItems(itemType, serverId, [copy], 'pending');
-        await this._cache.putItems(itemType, serverId, [remote], 'synced');
+        await this._keepServer(serverId, itemType, itemId, remote);
+    }
+
+    _mutation(serverId, path, method, body) {
+        let now = Date.now();
+
+        return {
+            key       : crypto.randomUUID(),
+            serverId,
+            path,
+            method,
+            body,
+            attempts  : 0,
+            sequence  : now,
+            state     : 'pending',
+            createdAt : now
+        };
     }
 }
 ```
