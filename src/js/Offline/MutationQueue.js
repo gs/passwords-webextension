@@ -93,7 +93,7 @@ export default class MutationQueue {
                 let body = this._applyIdMap(record.body, idMap);
 
                 try {
-                    let response = await this._send(record.path, record.method, body);
+                    let response = await this._send(record.serverId, record.path, record.method, body);
                     await this._store.delete('mutations', record.key);
                     result.sent++;
 

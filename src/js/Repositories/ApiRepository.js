@@ -71,19 +71,32 @@ class ApiRepository {
      */
     async _loadApis() {
         let servers = ServerRepository.findAll(),
-            config  = await this._getApiConfig();
+            config  = await this._getApiConfig(),
+            deps    = await this._createDependencies();
 
         for(let server of servers) {
             if(!this._api.hasOwnProperty(server.getId())) {
-                let classes = new OfflineClassLoader(
-                    {'model.server': Server, 'logger': ErrorManager},
-                    await OfflineDependencies.create()
-                );
+                let classes = new OfflineClassLoader({'model.server': Server, 'logger': ErrorManager}, deps);
                 this._api[server.getId()] = new PasswordsClient(server, config, classes);
             }
         }
 
         return this._api;
+    }
+
+    /**
+     *
+     * @return {Promise<Object|null>}
+     * @private
+     */
+    async _createDependencies() {
+        try {
+            return await OfflineDependencies.create();
+        } catch(error) {
+            ErrorManager.logError(error);
+
+            return null;
+        }
     }
 
     /**

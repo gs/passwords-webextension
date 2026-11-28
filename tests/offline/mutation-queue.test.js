@@ -24,8 +24,19 @@ describe('MutationQueue', () => {
         let result = await queue.replay('s1');
 
         expect(result.sent).toBe(2);
-        expect(send.mock.calls.map((c) => c[2].label)).toEqual(['a', 'b']);
+        expect(send.mock.calls.map((c) => c[3].label)).toEqual(['a', 'b']);
         expect(await queue.pendingCount('s1')).toBe(0);
+    });
+
+    it('sends each record through the server it was queued for', async () => {
+        await queue.enqueue({serverId: 's1', path: '1.0/password/create', method: 'POST', body: {label: 'a'}});
+        clock = 1001;
+        await queue.enqueue({serverId: 's2', path: '1.0/password/create', method: 'POST', body: {label: 'b'}});
+
+        await queue.replay('s2');
+
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledWith('s2', '1.0/password/create', 'POST', expect.objectContaining({label: 'b'}));
     });
 
     it('stops on network error and keeps the record', async () => {
@@ -44,7 +55,7 @@ describe('MutationQueue', () => {
 
         await queue.replay('s1');
 
-        expect(send.mock.calls[0][2].id).toBe('real');
+        expect(send.mock.calls[0][3].id).toBe('real');
     });
 
     it('records a conflict on revision mismatch and keeps local data', async () => {
@@ -99,7 +110,7 @@ describe('MutationQueue', () => {
         await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {label: 'a'}});
         clock = 1001;
         await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {label: 'b'}});
-        send.mockImplementation(async (path, method, body) => {
+        send.mockImplementation(async (serverId, path, method, body) => {
             if(body.label === 'a') throw {status: 400, message: 'Bad request'};
 
             return {revision: 2};
@@ -108,7 +119,7 @@ describe('MutationQueue', () => {
         let result = await queue.replay('s1');
 
         expect(result).toMatchObject({sent: 1, failed: 1});
-        expect(send.mock.calls.map((c) => c[2].label)).toEqual(['a', 'b']);
+        expect(send.mock.calls.map((c) => c[3].label)).toEqual(['a', 'b']);
         expect(await queue.pendingCount('s1')).toBe(1);
     });
 

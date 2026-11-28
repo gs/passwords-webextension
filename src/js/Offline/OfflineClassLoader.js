@@ -14,8 +14,10 @@ export default class OfflineClassLoader extends EnhancedClassLoader {
     getClass(name, ...args) {
         let instance = super.getClass(name, ...args);
 
-        if(name === 'network.request') return wrap(instance, this._deps);
+        // A failed dependency setup must not disable the client: without dependencies the request stays
+        // unwrapped and the extension works uncached.
+        if(name !== 'network.request' || !this._deps) return instance;
 
-        return instance;
+        return wrap(instance, this._deps);
     }
 }

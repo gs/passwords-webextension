@@ -19,14 +19,12 @@ function sessionStorage() {
     };
 }
 
-// The mutation queue replays a record without a server id, so replay uses the first configured client.
-async function defaultClient() {
-    let ApiRepository = (await import('@js/Repositories/ApiRepository')).default,
-        apis          = await ApiRepository.findAll();
+// The repository is imported lazily because it imports this module; a static import would couple the
+// evaluation order of both modules.
+async function resolveClient(serverId) {
+    let ApiRepository = (await import('@js/Repositories/ApiRepository')).default;
 
-    if(apis.length === 0) throw new Error('No client available to send the queued request');
-
-    return apis[0];
+    return await ApiRepository.findById(serverId);
 }
 
 export default {
@@ -47,9 +45,15 @@ export default {
             queue  : new MutationQueue({
                 store,
                 cache,
-                send: async (path, method, body) => {
-                    let client   = await defaultClient(),
-                        response = await client.getRequest(path).setMethod(method).setData(body).send();
+                send: async (serverId, path, method, body) => {
+                    let client  = await resolveClient(serverId),
+                        request = client.getRequest(path).setMethod(method).setData(body);
+
+                    // Replay must reach the server directly: the wrapped request would synthesize and
+                    // queue the record again as long as the context is offline.
+                    request._offlineBypass = true;
+
+                    let response = await request.send();
 
                     return response.getData();
                 }

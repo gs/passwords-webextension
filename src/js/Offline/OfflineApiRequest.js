@@ -92,6 +92,10 @@ async function handle(meta, url, options, send, deps) {
         try {
             let response = await withTimeout(send, url, options);
 
+            // A request that succeeded proves the server is reachable again; a concurrent failure may have
+            // switched the context to cache while this one was in flight.
+            if(deps.service.offline && typeof deps.service.leaveOffline === 'function') deps.service.leaveOffline();
+
             if(kind === 'read') await writeCache(meta, response, deps);
 
             return response;
@@ -130,7 +134,11 @@ function wrap(request, deps) {
     request.setPath = (path) => { meta.path = path; return setPath(path); };
     request.setMethod = (method) => { meta.method = method; return setMethod(method); };
     request.setData = (data) => { meta.body = data; return setData(data); };
-    request._executeRequest = (url, options) => handle(meta, url, options, execute, deps);
+    request._executeRequest = (url, options) => {
+        if(request._offlineBypass === true) return execute(url, options);
+
+        return handle(meta, url, options, execute, deps);
+    };
 
     return request;
 }

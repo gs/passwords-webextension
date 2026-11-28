@@ -1,5 +1,5 @@
 import {describe, it, expect, beforeEach, vi} from 'vitest';
-import {classify, handle} from '@js/Offline/OfflineApiRequest';
+import {classify, handle, wrap} from '@js/Offline/OfflineApiRequest';
 
 const ITEMS = [{id: 'p1', label: 'a', revision: 1}];
 
@@ -109,6 +109,29 @@ describe('handle online', () => {
         expect(response.status).toBe(200);
         expect(await response.json()).toEqual(ITEMS);
     });
+
+    it('leaves offline mode after a successful request', async () => {
+        let send = vi.fn(async () => {
+            // A concurrent request marks the context offline while this one is in flight.
+            service.offline = true;
+
+            return new Response(JSON.stringify(ITEMS), {status: 200, headers: {'content-type': 'application/json'}});
+        });
+
+        await handle({serverId, path: '1.0/password/list'}, 'u', {}, send, deps);
+
+        expect(service.leaveOffline).toHaveBeenCalledTimes(1);
+    });
+
+    it('keeps the online context untouched when no request failed before', async () => {
+        let send = vi.fn(async () => new Response(JSON.stringify(ITEMS), {
+            status: 200, headers: {'content-type': 'application/json'}
+        }));
+
+        await handle({serverId, path: '1.0/password/list'}, 'u', {}, send, deps);
+
+        expect(service.leaveOffline).not.toHaveBeenCalled();
+    });
 });
 
 describe('handle offline', () => {
@@ -161,5 +184,48 @@ describe('handle offline', () => {
 
         expect(queue.enqueue.mock.calls[0][0].method).toBe('POST');
         expect(queue.enqueue.mock.calls[1][0].method).toBe('DELETE');
+    });
+});
+
+describe('wrap', () => {
+    function fakeRequest(execute) {
+        let request = {
+            _api     : {getServer: () => ({getId: () => 's1'})},
+            setPath  : (path) => { request._path = path; return request; },
+            setMethod: (method) => { request._method = method; return request; },
+            setData  : (data) => { request._data = data; return request; },
+            _executeRequest: execute
+        };
+
+        return request;
+    }
+
+    it('sends a bypassed request through the transport while offline', async () => {
+        service.offline = true;
+        let send = vi.fn(async () => new Response(JSON.stringify(ITEMS), {
+                status: 200, headers: {'content-type': 'application/json'}
+            })),
+            request = wrap(fakeRequest(send), deps);
+
+        request.setPath('1.0/password/create').setMethod('POST').setData({label: 'x'});
+        request._offlineBypass = true;
+
+        let response = await request._executeRequest('u', {});
+
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(queue.enqueue).not.toHaveBeenCalled();
+        expect(await response.json()).toEqual(ITEMS);
+    });
+
+    it('queues the same request when it is not flagged as bypass', async () => {
+        service.offline = true;
+        let send    = vi.fn(),
+            request = wrap(fakeRequest(send), deps);
+
+        request.setPath('1.0/password/create').setMethod('POST').setData({label: 'x'});
+        await request._executeRequest('u', {});
+
+        expect(send).not.toHaveBeenCalled();
+        expect(queue.enqueue).toHaveBeenCalledTimes(1);
     });
 });

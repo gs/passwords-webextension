@@ -32,4 +32,14 @@ describe('CacheStore', () => {
             store._run('meta', 'readwrite', (objectStore) => objectStore.add({key: 'dup'}))
         ).rejects.toMatchObject({name: 'ConstraintError'});
     });
+
+    it('rejects instead of hanging when the open request is blocked', async () => {
+        let request      = {},
+            blockedStore = new CacheStore('test-blocked', {open: () => request}),
+            pending      = blockedStore.open();
+
+        request.onblocked();
+
+        await expect(pending).rejects.toThrow('IndexedDB open blocked');
+    });
 });

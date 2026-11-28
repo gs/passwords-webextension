@@ -30,6 +30,8 @@ export default class CacheStore {
                 this._db = request.result;
                 resolve(this._db);
             };
+            // Without this the promise never settles when another tab holds an older connection open.
+            request.onblocked = () => reject(new Error('IndexedDB open blocked'));
             request.onerror = () => reject(request.error);
         });
     }
