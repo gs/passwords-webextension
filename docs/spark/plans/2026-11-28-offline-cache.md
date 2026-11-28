@@ -459,6 +459,29 @@ export default class VaultCache {
         return this._now() - record.cachedAt > VaultCache.READ_TTL;
     }
 
+    async hasSync(serverId) {
+        let record = await this._store.get('meta', serverId);
+
+        return record?.lastSync != null;
+    }
+
+    async prune(type, serverId, ids) {
+        let store = STORE_BY_TYPE[type],
+            keep = new Set(ids),
+            records = await this._store.getAllByServer(store, serverId),
+            removed = 0;
+
+        for(let record of records) {
+            if(keep.has(record.data?.id)) continue;
+            if(record.localState !== 'synced') continue;
+
+            await this._store.delete(store, record.key);
+            removed++;
+        }
+
+        return removed;
+    }
+
     async setKeychain(serverId, text, meta = {}) {
         let record = (await this._store.get('meta', serverId)) ?? {key: serverId, serverId};
 
@@ -815,6 +838,36 @@ const READ_RE = new RegExp(`^1\\.0/${ITEM}/(?:list|find|show)$`);
 const WRITE_RE = new RegExp(`^1\\.0/${ITEM}/(?:create|update|delete|restore)$`);
 const TYPE_RE = /^1\.0\/(password|folder|tag)\//;
 const TIMEOUT = 10000;
+const OPERATION_METHOD = {create: 'POST', update: 'PATCH', delete: 'DELETE', restore: 'PATCH'};
+
+function methodFor(path, fallback) {
+    let match = /\/(create|update|delete|restore)$/.exec(path);
+
+    return match === null ? fallback : OPERATION_METHOD[match[1]];
+}
+
+function isJson(response) {
+    let type = response.headers.get('content-type') ?? '';
+
+    return response.ok && type.includes('application/json');
+}
+
+async function writeCache(meta, response, deps) {
+    if(!isJson(response)) return;
+
+    try {
+        let data = await response.clone().json(),
+            items = Array.isArray(data) ? data : [data];
+
+        await deps.cache.putItems(typeOf(meta.path), meta.serverId, items);
+
+        if(meta.path.endsWith('/list')) {
+            await deps.cache.prune(typeOf(meta.path), meta.serverId, items.map((item) => item.id));
+        }
+    } catch(error) {
+        console.warn('Offline cache write failed', error);
+    }
+}
 
 function classify(path) {
     if(typeof path !== 'string') return 'ignored';
@@ -868,10 +921,7 @@ async function handle(meta, url, options, send, deps) {
         try {
             let response = await withTimeout(send, url, options);
 
-            if(kind === 'read' && response.ok) {
-                let data = await response.clone().json();
-                await deps.cache.putItems(typeOf(meta.path), meta.serverId, Array.isArray(data) ? data : [data]);
-            }
+            if(kind === 'read') await writeCache(meta, response, deps);
 
             return response;
         } catch(error) {
@@ -881,12 +931,24 @@ async function handle(meta, url, options, send, deps) {
     }
 
     if(kind === 'write') {
-        let data = await deps.queue.enqueue({serverId: meta.serverId, path: meta.path, method: meta.method, body: meta.body});
+        let data = await deps.queue.enqueue({
+            serverId: meta.serverId,
+            path    : meta.path,
+            method  : methodFor(meta.path, meta.method),
+            body    : meta.body
+        });
+
         return jsonResponse(data);
     }
 
     let cached = await readCached(meta, deps);
+
     if(cached === null) return jsonResponse({message: 'No cached data available offline'}, 503);
+
+    // Pusta tablica znaczy "nigdy nie zsynchronizowano" tylko dla serwera bez zakończonej synchronizacji.
+    if(Array.isArray(cached) && cached.length === 0 && !(await deps.cache.hasSync(meta.serverId))) {
+        return jsonResponse({message: 'No cached data available offline'}, 503);
+    }
 
     return jsonResponse(cached);
 }
@@ -908,8 +970,8 @@ function wrap(request, deps) {
     return request;
 }
 
-export {classify, handle, wrap, typeOf};
-export default {classify, handle, wrap, typeOf};
+export {classify, handle, methodFor, wrap, typeOf};
+export default {classify, handle, methodFor, wrap, typeOf};
 ```
 
 - [ ] **Step 4: Uruchom — musi przejść**
@@ -1014,6 +1076,8 @@ Expected: FAIL — `Failed to resolve import "@js/Offline/OfflineWriteSynthesize
 `src/js/Offline/OfflineWriteSynthesizer.js`:
 
 ```js
+import {methodFor} from '@js/Offline/OfflineApiRequest';
+
 const OPERATION_RE = /^1\.0\/(password|folder|tag)\/(create|update|delete|restore)$/;
 
 function nextRevision(record) {
@@ -1031,7 +1095,7 @@ async function synthesize(meta, deps) {
             item = {...body, id, revision: 1};
 
         await deps.cache.putItems(type, meta.serverId, [item], 'pending');
-        await deps.queue.enqueue({serverId: meta.serverId, path: meta.path, method: meta.method, body: {...body, id}});
+        await deps.queue.enqueue({serverId: meta.serverId, path: meta.path, method: methodFor(meta.path, meta.method), body: {...body, id}});
 
         return {id, revision: 1};
     }
@@ -1044,7 +1108,7 @@ async function synthesize(meta, deps) {
     if(operation === 'restore') item.trashed = false;
 
     await deps.cache.putItems(type, meta.serverId, [item], 'pending');
-    await deps.queue.enqueue({serverId: meta.serverId, path: meta.path, method: meta.method, body: {...body, revision: record?.revision ?? body.revision}});
+    await deps.queue.enqueue({serverId: meta.serverId, path: meta.path, method: methodFor(meta.path, meta.method), body: {...body, revision: record?.revision ?? body.revision}});
 
     return {revision};
 }
