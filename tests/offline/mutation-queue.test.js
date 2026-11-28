@@ -116,6 +116,74 @@ describe('MutationQueue', () => {
         expect(send).toHaveBeenCalledTimes(MAX_ATTEMPTS);
     });
 
+    it('keeps the write queued without burning an attempt on a server error', async () => {
+        await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {id: 'p1'}});
+        send.mockImplementation(async () => { throw {status: 503, message: 'Service unavailable'}; });
+
+        let result = await queue.replay('s1');
+        let [record] = await queue.list('s1');
+
+        expect(result.failed).toBe(1);
+        expect(record.state).toBe('pending');
+        expect(record.attempts).toBe(0);
+    });
+
+    it('keeps the write queued when the session is unauthorized', async () => {
+        await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {id: 'p1'}});
+        send.mockImplementation(async () => { throw {response: {status: 401, message: 'Unauthorized'}}; });
+
+        let result = await queue.replay('s1');
+        let [record] = await queue.list('s1');
+
+        expect(result.failed).toBe(1);
+        expect(record.state).toBe('pending');
+        expect(record.attempts).toBe(0);
+    });
+
+    it('marks the cached item dead when a rejected write reaches the attempt limit', async () => {
+        await cache.putItems('password', 's1', [{id: 'p1', label: 'local', revision: 1}], 'pending');
+        await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {id: 'p1', revision: 1}});
+        send.mockImplementation(async () => { throw {status: 400, message: 'Bad request'}; });
+
+        for(let i = 0; i < MAX_ATTEMPTS; i++) await queue.replay('s1');
+
+        let [record] = await queue.list('s1'),
+            cached = await cache.getRecord('password', 's1', 'p1');
+
+        expect(record.state).toBe('dead');
+        expect(cached.localState).toBe('dead');
+    });
+
+    it('ignores a second replay while one is in flight', async () => {
+        await queue.enqueue({serverId: 's1', path: '1.0/password/create', method: 'POST', body: {label: 'a'}});
+
+        let release,
+            gate = new Promise((resolve) => { release = resolve; });
+        send.mockImplementation(async () => { await gate; return {revision: 2}; });
+
+        let first = queue.replay('s1'),
+            second = await queue.replay('s1');
+
+        expect(second).toEqual({sent: 0, failed: 0, conflicts: 0, dead: 0});
+
+        release();
+        await first;
+
+        expect(send).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not resurrect a sent write when cache bookkeeping fails', async () => {
+        await queue.enqueue({serverId: 's1', path: '1.0/password/create', method: 'POST', body: {id: 'temp', label: 'a'}});
+        send.mockImplementation(async () => ({id: 'real', revision: 1}));
+        vi.spyOn(cache, 'setLocalState').mockRejectedValue(new Error('QuotaExceededError'));
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+        let result = await queue.replay('s1');
+
+        expect(result.sent).toBe(1);
+        expect(await queue.pendingCount('s1')).toBe(0);
+    });
+
     it('returns the synthetic revision and temp id from enqueue', async () => {
         let enqueued = await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {id: 'p1', revision: 4}});
 
