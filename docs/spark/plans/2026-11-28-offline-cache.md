@@ -915,7 +915,13 @@ async function readCached(meta, deps) {
 async function handle(meta, url, options, send, deps) {
     let kind = classify(meta.path);
 
-    if(kind === 'ignored') return await send(url, options);
+    if(kind === 'ignored') {
+        let response = await withTimeout(send, url, options);
+
+        if(deps.service.offline && typeof deps.service.leaveOffline === 'function') deps.service.leaveOffline();
+
+        return response;
+    }
 
     if(!deps.service.offline) {
         try {
@@ -1312,7 +1318,7 @@ export default class MutationQueue {
             let body = this._applyIdMap(record.body, idMap);
 
             try {
-                let response = await this._send(record.path, record.method, body);
+                let response = await this._send(record.serverId, record.path, record.method, body);
                 await this._store.delete('mutations', record.key);
                 result.sent++;
 
@@ -1714,6 +1720,9 @@ Expected: FAIL — `Failed to resolve import "@js/Offline/OfflineClassLoader"`.
 import EnhancedClassLoader from 'passwords-client/enhanced-class-loader';
 import {wrap} from '@js/Offline/OfflineApiRequest';
 
+// BasicClassLoader merges the caller overrides over the default map, so installing the wrapper through
+// _getDefaultClasses() would be overwritten by ApiRepository's own 'network.request' override. getClass is
+// the last seam before a request is handed to the client, hence the override there.
 export default class OfflineClassLoader extends EnhancedClassLoader {
 
     constructor(overrides = {}, deps) {
@@ -1724,9 +1733,11 @@ export default class OfflineClassLoader extends EnhancedClassLoader {
     getClass(name, ...args) {
         let instance = super.getClass(name, ...args);
 
-        if(name === 'network.request') return wrap(instance, this._deps);
+        // A failed dependency setup must not disable the client: without dependencies the request stays
+        // unwrapped and the extension works uncached.
+        if(name !== 'network.request' || !this._deps) return instance;
 
-        return instance;
+        return wrap(instance, this._deps);
     }
 }
 ```
@@ -1755,10 +1766,8 @@ import OfflineDependencies from '@js/Offline/OfflineDependencies';
 oraz w `_loadApis()`:
 
 ```js
-let classes = new OfflineClassLoader(
-    {'model.server': Server, 'logger': ErrorManager},
-    await OfflineDependencies.create()
-);
+let deps    = await OfflineDependencies.create(),
+    classes = new OfflineClassLoader({'model.server': Server, 'logger': ErrorManager}, deps);
 ```
 
 `src/js/Offline/OfflineDependencies.js` (nowy plik):
@@ -1772,6 +1781,8 @@ import SystemService from '@js/Services/SystemService';
 
 let instance = null;
 
+// Unlock keys live in the session storage area, so they disappear with the browser session and are never
+// written to disk. Older platforms have no session area; the service then falls back to its memory store.
 function sessionStorage() {
     let area = SystemService.getBrowserApi().storage?.session;
     if(!area) return null;
@@ -1781,6 +1792,14 @@ function sessionStorage() {
         set   : async (key, value) => { await area.set({[key]: value}); },
         remove: async (key) => { await area.remove(key); }
     };
+}
+
+// The repository is imported lazily because it imports this module; a static import would couple the
+// evaluation order of both modules.
+async function resolveClient(serverId) {
+    let ApiRepository = (await import('@js/Repositories/ApiRepository')).default;
+
+    return await ApiRepository.findById(serverId);
 }
 
 export default {
@@ -1801,10 +1820,15 @@ export default {
             queue  : new MutationQueue({
                 store,
                 cache,
-                send: async (path, method, body) => {
-                    let ApiRepository = (await import('@js/Repositories/ApiRepository')).default,
-                        client = await ApiRepository.findDefault(),
-                        response = await client.getRequest(path).setMethod(method).setData(body).send();
+                send: async (serverId, path, method, body) => {
+                    let client  = await resolveClient(serverId),
+                        request = client.getRequest(path).setMethod(method).setData(body);
+
+                    // Replay must reach the server directly: the wrapped request would synthesize and
+                    // queue the record again as long as the context is offline.
+                    request._offlineBypass = true;
+
+                    let response = await request.send();
 
                     return response.getData();
                 }
