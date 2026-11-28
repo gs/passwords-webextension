@@ -61,4 +61,23 @@ describe('VaultCache', () => {
         expect(await cache.getKeychain('s1')).toBe('abc');
         expect(await cache.getIdMap('s1')).toEqual({temp: 'real'});
     });
+
+    it('keeps pending state when a sync rewrites the same item', async () => {
+        await cache.putItems('password', 's1', [{id: 'p1', label: 'local'}], 'pending');
+        await cache.putItems('password', 's1', [{id: 'p1', label: 'server'}]);
+
+        let record = await cache.getRecord('password', 's1', 'p1');
+        expect(record.localState).toBe('pending');
+        expect(record.data.label).toBe('server');
+    });
+
+    it('still marks untouched items as synced', async () => {
+        await cache.putItems('password', 's1', [{id: 'p2', label: 'x'}]);
+
+        expect((await cache.getRecord('password', 's1', 'p2')).localState).toBe('synced');
+    });
+
+    it('treats a missing record as not stale', () => {
+        expect(cache.isStale(null)).toBe(false);
+    });
 });

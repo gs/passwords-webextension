@@ -23,16 +23,23 @@ export default class VaultCache {
         for(let item of items) {
             if(!item || !item.id) continue;
 
+            let existing = await this.getRecord(type, serverId, item.id),
+                state = localState;
+
+            if(localState === 'synced' && (existing?.localState === 'pending' || existing?.localState === 'conflict')) {
+                state = existing.localState;
+            }
+
             await this._store.put(
                 STORE_BY_TYPE[type],
                 {
-                    key      : `${serverId}/${item.id}`,
+                    key       : `${serverId}/${item.id}`,
                     serverId,
-                    localState,
-                    cachedAt : now,
-                    revision : item.revision ?? null,
-                    edited   : item.edited ?? null,
-                    data     : item
+                    localState: state,
+                    cachedAt  : now,
+                    revision  : item.revision ?? null,
+                    edited    : item.edited ?? null,
+                    data      : item
                 }
             );
         }
@@ -76,6 +83,8 @@ export default class VaultCache {
     }
 
     isStale(record) {
+        if(!record?.cachedAt) return false;
+
         return this._now() - record.cachedAt > VaultCache.READ_TTL;
     }
 
