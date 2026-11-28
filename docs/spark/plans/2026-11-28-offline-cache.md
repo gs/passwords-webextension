@@ -415,7 +415,7 @@ export default class VaultCache {
             );
         }
 
-        if(localState === 'synced') await this._touch(serverId);
+        // Nothing is touched here: only a full list marks the server as synced (see `touch()`).
     }
 
     async getItems(type, serverId) {
@@ -511,7 +511,7 @@ export default class VaultCache {
         return record?.idMap ?? {};
     }
 
-    async _touch(serverId) {
+    async touch(serverId) {
         let record = (await this._store.get('meta', serverId)) ?? {key: serverId, serverId};
 
         record.lastSync = this._now();
@@ -1306,7 +1306,9 @@ export default class MutationQueue {
     }
 
     async pendingCount(serverId) {
-        return (await this.list(serverId)).length;
+        let records = await this.list(serverId);
+
+        return records.filter((record) => record.state !== STATE_DEAD).length;
     }
 
     async replay(serverId) {
