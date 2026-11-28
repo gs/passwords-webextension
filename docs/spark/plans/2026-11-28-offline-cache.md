@@ -446,7 +446,7 @@ export default class VaultCache {
         return record;
     }
 
-    async isStale(record) {
+    isStale(record) {
         return this._now() - record.cachedAt > VaultCache.READ_TTL;
     }
 

@@ -5,3 +5,4 @@ dist
 metadata.json
 source.zip
 .env
+.spark/
