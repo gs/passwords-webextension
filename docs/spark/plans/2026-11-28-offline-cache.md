@@ -1161,7 +1161,7 @@ git commit -m "feat(offline): synthesize server responses for offline writes"
 
 ---
 
-### Task 7: `MutationQueue` — kolejka, replay, idMap, backoff
+### Task 7: `MutationQueue` — kolejka, replay, idMap, klasyfikacja błędów
 
 **Files:**
 - Create: `src/js/Offline/MutationQueue.js`, `tests/offline/mutation-queue.test.js`
@@ -2274,6 +2274,19 @@ git commit -m "feat(offline): replay queue on reconnect and show offline banner"
 ```
 
 ---
+
+## Znane ograniczenia po Task 7 (świadomie odroczone)
+
+- **Brak opóźnienia między próbami.** Retryable błąd (5xx/429/401/403/412) zatrzymuje replay bez zużywania
+  próby, ale bez `nextAttemptAt` — kolejna próba następuje przy kolejnym wyzwalaczu (powrót sieci,
+  autoryzacja sesji, ręczny „sync now”). Kolejka nie gubi wtedy danych, ale nie ma też harmonogramu.
+- **`create` nie jest idempotentny po stronie serwera.** Jeśli żądanie dotarło, a odpowiedź przepadła,
+  ponowny replay utworzy drugi wpis. Rozwiązaniem jest klucz idempotencji po stronie API — poza zakresem.
+- **`update` nie wykrywa konfliktu.** `revision` jest `writeable: false`, więc PATCH nie niesie rewizji
+  i serwer nie może odrzucić nieświeżego zapisu. Konflikty wykrywamy realnie tylko dla `delete`/`restore`
+  (oraz dla 409). Ostatni zapis wygrywa — to świadomy kompromis v1.
+- **412 jest traktowane jako retryable, nie jako konflikt.** Aplikacja używa `PreconditionFailedError`
+  także jako sygnału sesji, więc automatyczne mapowanie 412 → konflikt byłoby ryzykowne.
 
 ## Self-review planu
 
