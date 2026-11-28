@@ -38,6 +38,11 @@ export default {
 
         OfflineService.configure({storage: sessionStorage()});
 
+        // A fresh context starts with the state the other contexts published, and follows their changes, so
+        // the popup and the background never disagree about being offline.
+        await OfflineService.loadState();
+        OfflineService.watchRemoteState(SystemService.getBrowserApi().storage?.session);
+
         instance = {
             store,
             cache,

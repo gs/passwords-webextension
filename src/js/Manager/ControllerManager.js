@@ -368,6 +368,20 @@ class ControllerManager {
                 await this._executeController(module, message, reply);
             }
         );
+        MessageService.listen(
+            'offline.status.get',
+            async (message, reply) => {
+                let module = await import(/* webpackChunkName: "OfflineStatusGet" */ '@js/Controller/Offline/Status/Get');
+                await this._executeController(module, message, reply);
+            }
+        );
+        MessageService.listen(
+            'offline.sync',
+            async (message, reply) => {
+                let module = await import(/* webpackChunkName: "OfflineSync" */ '@js/Controller/Offline/Sync');
+                await this._executeController(module, message, reply);
+            }
+        );
     }
 
     /**

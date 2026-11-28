@@ -2,6 +2,7 @@ import {emit} from '@js/Event/Events';
 
 const UNLOCK_TTL = 3600000;
 const UNLOCK_PREFIX = 'offline.unlock.';
+const STATE_KEY = 'offline.state';
 
 class OfflineService {
 
@@ -11,6 +12,7 @@ class OfflineService {
         this._emit = emitEvent;
         this._offline = false;
         this._reason = null;
+        this._watching = false;
         this._memory = new Map();
     }
 
@@ -30,20 +32,89 @@ class OfflineService {
         return this._reason;
     }
 
-    enterOffline(reason = 'unknown') {
+    async enterOffline(reason = 'unknown') {
         if(this._offline) return;
 
         this._offline = true;
         this._reason = reason;
+        await this._writeState();
         this._emit('offline:enter', {reason});
     }
 
-    leaveOffline() {
+    async leaveOffline() {
         if(!this._offline) return;
 
         this._offline = false;
         this._reason = null;
+        await this._writeState();
         this._emit('offline:leave');
+    }
+
+    /**
+     * Takes over the state another context stored. Every context runs its own instance of this service, so
+     * without this a popup would keep showing cached data after the background reached the server again.
+     *
+     * @param {(Object|null)} state
+     */
+    applyRemoteState(state) {
+        if(!state) return;
+
+        let wasOffline = this._offline;
+        this._offline = state.offline === true;
+        this._reason = state.reason ?? null;
+
+        if(wasOffline !== this._offline) {
+            this._emit(this._offline ? 'offline:enter' : 'offline:leave', {reason: this._reason, remote: true});
+        }
+    }
+
+    /**
+     * Follows the state the other contexts publish. The session storage area broadcasts changes to every
+     * extension context, which is what lets a popup show the network loss the background detected and
+     * lets the background replay the changes a content script queued.
+     *
+     * @param {(Object|null)} area The session storage area of the current context
+     * @param {(Function|null)} onChange Called with the offline flag after every published change
+     */
+    watchRemoteState(area, onChange = null) {
+        if(this._watching || !area?.onChanged) return;
+
+        this._watching = true;
+
+        try {
+            area.onChanged.addListener((changes) => {
+                if(!changes[STATE_KEY]) return;
+
+                this.applyRemoteState(changes[STATE_KEY].newValue);
+                if(onChange) onChange(this._offline);
+            });
+        } catch(error) {
+            // A content script may not read the session area; the context then keeps its own view instead.
+            console.warn('Offline state sync unavailable', error);
+        }
+    }
+
+    /**
+     * @return {Promise<Boolean>}
+     */
+    async loadState() {
+        try {
+            this.applyRemoteState(await this._getItem(STATE_KEY));
+        } catch(error) {
+            console.warn('Offline state could not be read', error);
+        }
+
+        return this._offline;
+    }
+
+    // The state write is best effort: it only synchronises contexts, and a missing session storage area
+    // (content scripts, older platforms) must not turn the offline switch into a failed request.
+    async _writeState() {
+        try {
+            await this._setItem(STATE_KEY, {offline: this._offline, reason: this._reason});
+        } catch(error) {
+            console.warn('Offline state could not be stored', error);
+        }
     }
 
     unlockTtl() {
@@ -90,4 +161,4 @@ class OfflineService {
 }
 
 export default new OfflineService();
-export {OfflineService};
+export {OfflineService, STATE_KEY};

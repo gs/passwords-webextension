@@ -26,6 +26,7 @@ import ServerTimeoutManager from "@js/Manager/ServerTimeoutManager";
 import StorageService from "@js/Services/StorageService";
 import ToastService from "@js/Services/ToastService";
 import SuspendManager from "@js/Manager/SuspendManager";
+import ReplayManager from "@js/Manager/ReplayManager";
 
 class Background {
     async init() {
@@ -53,6 +54,9 @@ class Background {
             ServerTimeoutManager.init();
             await PasswordStatisticsService.init();
             await ServerManager.init();
+            // The queue is replayed from the background only: the api clients live here, and the popup has no
+            // server repository of its own.
+            ReplayManager.init().catch(ErrorManager.catch);
             await BasicAuthAutofillManager.init();
             LocalisationService.init();
             SuspendManager.init();

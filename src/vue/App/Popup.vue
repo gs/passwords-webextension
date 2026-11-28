@@ -1,5 +1,6 @@
 <template>
     <div id="manager">
+        <offline-banner/>
         <tabs :tabs="tabs" :initial-tab="tab" ref="tabs" v-on:switch="saveTab($event)" v-if="authorized">
             <related slot="related" v-on:search="searchEvent"/>
             <search slot="search"/>
@@ -21,6 +22,7 @@
     import Related from '@vue/Components/Popup/Related';
     import Authorisation from '@vue/Components/Popup/Authorisation';
     import Collected from '@vue/Components/Popup/Collected';
+    import OfflineBanner from '@vue/Components/Popup/OfflineBanner';
     import PopupStateService from "@js/Services/PopupStateService";
     import {subscribe} from "@js/Event/Events";
 
@@ -34,6 +36,7 @@
             Search,
             Browse,
             Tabs,
+            OfflineBanner,
             'first-run-wizard': () => import (/* webpackChunkName: "FirstRunWizard" */'@vue/Components/Firstrun/FirstRunWizard')
         },
 
@@ -120,10 +123,22 @@ body {
 }
 
 #manager {
+    --offline-banner-height : 1.75rem;
+
     width    : 100vw;
     height   : 100vh;
     display  : block;
     overflow : hidden;
+
+    // The popup fills the whole viewport with viewport-sized children, so the banner reserves its own height
+    // instead of pushing the content out of the clipped popup.
+    > .offline-banner + .tab-container > .tab-content {
+        max-height : calc(100vh - 3rem - 2px - var(--offline-banner-height));
+    }
+
+    > .offline-banner + #authorisation {
+        height : calc(100vh - var(--offline-banner-height));
+    }
 
     > .tab-container > .tabs .tab {
         overflow    : hidden;
@@ -160,6 +175,14 @@ body {
     }
 
     @media screen and (min-aspect-ratio : 13/9) {
+        > .offline-banner + .tab-container {
+            height : calc(100vh - var(--offline-banner-height));
+
+            > .tab-content {
+                max-height : calc(100vh - var(--offline-banner-height));
+            }
+        }
+
         > .tab-container {
             display               : grid;
             grid-template-columns : 3rem 1fr;

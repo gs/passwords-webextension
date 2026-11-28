@@ -1638,5 +1638,13 @@
     "HelpPasteAutofillWhitelist": {
         "message": "Only allow login data to be automatically filled in if it has previously been filled in manually on that website.",
         "description": "Help text in the extension settings for the setting to enable autofill only for previously used login data"
+    },
+    "OfflineBannerLabel": {
+        "message": "Offline — showing cached data",
+        "description": "Label in the popup banner that is shown while the extension works from its cache"
+    },
+    "OfflineBannerSync": {
+        "message": "Sync now",
+        "description": "Link in the offline popup banner that sends the queued changes to the server"
     }
 }
