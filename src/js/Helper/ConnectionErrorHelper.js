@@ -5,6 +5,7 @@ import ToastService from '@js/Services/ToastService';
 import SystemService from '@js/Services/SystemService';
 import ServerManager from "@js/Manager/ServerManager";
 import ApiRepository from "@js/Repositories/ApiRepository";
+import OfflineService from '@js/Offline/OfflineService';
 
 export default class ConnectionErrorHelper {
 
@@ -36,16 +37,14 @@ export default class ConnectionErrorHelper {
         } else if(error instanceof HttpError) {
             message = ['ServerHttpError', error.message];
         } else if(error instanceof TypeError && (error.message.substr(0, 12) === 'NetworkError' || error.message === 'Failed to fetch')) {
-            await ServerManager.removeServer(server);
-            let options = {reload: 'ServerNetworkErrorReload'};
+            OfflineService.enterOffline('network');
 
-            ToastService.create({message: 'ServerNetworkError', title, tags, options, default: true, ttl: 0, type: 'error'})
+            let offlineTitle = ['ServerOfflineTitle', server.getLabel()],
+                options      = {reload: 'ServerOfflineReload'};
+
+            ToastService.create({message: 'ServerNetworkErrorOffline', title: offlineTitle, tags, options, default: true, ttl: 0, type: 'warning'})
                         .then((c) => {
-                            if(c === 'reload') {
-                                this._reloadServer(server.getId()).catch(ErrorManager.catch);
-                            } else if(c) {
-                                SystemService.getBrowserApi().tabs.create({active: true, url: server.getBaseUrl()});
-                            }
+                            if(c) this._reloadServer(server.getId()).catch(ErrorManager.catch);
                         })
                         .catch(ErrorManager.catch);
 
