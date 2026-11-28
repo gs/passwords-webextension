@@ -1,6 +1,9 @@
 import ServerRepository from '@js/Repositories/ServerRepository';
 import QueueService from '@js/Services/QueueService';
 import AuthorisationItem from '@js/Models/Queue/AuthorisationItem';
+import OfflineDependencies from '@js/Offline/OfflineDependencies';
+import OfflineService from '@js/Offline/OfflineService';
+import OfflineSession from '@js/Offline/OfflineSession';
 import ErrorManager from '@js/Manager/ErrorManager';
 import ApiRepository from '@js/Repositories/ApiRepository';
 import BooleanState from 'passwords-client/boolean-state';
@@ -71,15 +74,23 @@ class ServerManager {
             checkHelper = new ServerRequirementCheck(api);
 
         server.setStatus(server.STATUS_UNAUTHORIZED);
-        if(!await checkHelper.check(true)) return;
+        if(!await checkHelper.check(true)) {
+            await this._addOfflineServer(server);
+            return;
+        }
         try {
             let result = await authHelper.authorize();
             this._authState.set(!this._authQueue.hasItems());
-            if(!result) return;
+            if(!result) {
+                await this._addOfflineServer(server);
+                return;
+            }
         } catch(e) {
             this._authState.set(!this._authQueue.hasItems());
             return;
         }
+
+        await this._cacheKeychain(api);
 
         this._servers[serverId] = server;
         let setting = await SettingsService.get('server.default');
@@ -91,6 +102,74 @@ class ServerManager {
         }
 
         await emitAsync('server:added', server);
+    }
+
+    /**
+     * The requirement check and the session authorization both need the server, so offline the client never
+     * gets a session and the cached keychain is the only way to unlock the vault.
+     *
+     * @param {Server} server
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _addOfflineServer(server) {
+        if(!OfflineService.offline) return;
+
+        let session = await this._offlineSession();
+
+        if(!await session.canUnlockOffline(server.getId())) return;
+
+        // Mirrors SessionAuthorizationHelper: the vault is not usable until the queued item is answered.
+        this._authState.set(false);
+        await this._authQueue.push(this._makeOfflineAuthItem(server));
+    }
+
+    /**
+     * Keeps the cached keychain current, so the vault stays unlockable without the server.
+     *
+     * @param {PasswordsClient} api
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _cacheKeychain(api) {
+        try {
+            let session = await this._offlineSession();
+            await session.cacheKeychain(api);
+        } catch(e) {
+            ErrorManager.logError(e);
+        }
+    }
+
+    /**
+     *
+     * @returns {Promise<OfflineSession>}
+     * @private
+     */
+    async _offlineSession() {
+        let {cache} = await OfflineDependencies.create();
+
+        return new OfflineSession({cache, service: OfflineService});
+    }
+
+    /**
+     *
+     * @param {Server} server
+     * @returns {AuthorisationItem}
+     * @private
+     */
+    _makeOfflineAuthItem(server) {
+        let item = new AuthorisationItem();
+
+        return item.setTask(
+            {
+                server   : server.getId(),
+                label    : server.getLabel(),
+                password : true,
+                offline  : true,
+                token    : false,
+                providers: []
+            }
+        );
     }
 
     /**
