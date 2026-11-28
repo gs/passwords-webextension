@@ -49,6 +49,31 @@ describe('MutationQueue', () => {
         expect(await queue.pendingCount('s1')).toBe(1);
     });
 
+    it('keeps the attempt count of a record whose send never reached the server', async () => {
+        await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {id: 'p1'}});
+        send.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
+
+        let result = await queue.replay('s1'),
+            [record] = await queue.list('s1');
+
+        expect(result.failed).toBe(1);
+        expect(record.state).toBe('pending');
+        expect(record.attempts).toBe(0);
+    });
+
+    it('never dead-letters a record that only fails on the network', async () => {
+        await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {id: 'p1'}});
+        send.mockImplementation(async () => { throw new TypeError('Failed to fetch'); });
+
+        for(let i = 0; i < MAX_ATTEMPTS + 2; i++) await queue.replay('s1');
+
+        let [record] = await queue.list('s1');
+
+        expect(await queue.pendingCount('s1')).toBe(1);
+        expect(record.state).toBe('pending');
+        expect(record.attempts).toBe(0);
+    });
+
     it('rewrites temp ids using the id map', async () => {
         await cache.setIdMap('s1', {temp: 'real'});
         await queue.enqueue({serverId: 's1', path: '1.0/password/update', method: 'PATCH', body: {id: 'temp', label: 'a'}});

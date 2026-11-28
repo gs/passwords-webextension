@@ -28,6 +28,34 @@ describe('ReplayManager', () => {
         expect(result.failed).toBe(0);
     });
 
+    it('replays after a server was authorized', async () => {
+        let subscribe = vi.fn();
+        let manager = new ReplayManager({
+            queue    : {replay: vi.fn()},
+            servers  : async () => [],
+            subscribe,
+            service  : {}
+        });
+
+        await manager.init();
+
+        expect(subscribe.mock.calls.map((c) => c[0])).toEqual(['offline:leave', 'server:added']);
+        expect(subscribe.mock.calls.map((c) => c[0])).not.toContain('session:authorized');
+    });
+
+    it('resolves an empty result when run at startup without a queued record', async () => {
+        let replay = vi.fn(async () => ({sent: 0, failed: 0, conflicts: 0, dead: 0}));
+        let manager = new ReplayManager({
+            queue    : {replay},
+            servers  : async () => [{getId: () => 's1'}],
+            subscribe: vi.fn(),
+            service  : {}
+        });
+
+        await expect(manager.run()).resolves.toEqual({sent: 0, failed: 0, conflicts: 0, dead: 0});
+        expect(replay).toHaveBeenCalledWith('s1');
+    });
+
     it('sums failed and dead letters of every server', async () => {
         let results = {s1: {sent: 1, failed: 2, conflicts: 1, dead: 1}, s2: {sent: 0, failed: 1, conflicts: 0}};
         let manager = new ReplayManager({

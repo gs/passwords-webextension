@@ -117,10 +117,9 @@ export default class MutationQueue {
                         continue;
                     }
 
-                    // The send never reached the server, so the record is not at fault and must survive.
+                    // The send never reached the server, so the record is not at fault and must survive
+                    // unchanged: burning an attempt here would dead-letter a change the server never saw.
                     if(isNetworkError(error)) {
-                        record.attempts++;
-                        await this._store.put('mutations', record);
                         result.failed++;
                         break;
                     }

@@ -55,8 +55,11 @@ class Background {
             await PasswordStatisticsService.init();
             await ServerManager.init();
             // The queue is replayed from the background only: the api clients live here, and the popup has no
-            // server repository of its own.
-            ReplayManager.init().catch(ErrorManager.catch);
+            // server repository of its own. The startup replay is not awaited so a stuck queue cannot hold up
+            // the remaining managers.
+            ReplayManager.init()
+                         .then(() => ReplayManager.run())
+                         .catch(ErrorManager.catch);
             await BasicAuthAutofillManager.init();
             LocalisationService.init();
             SuspendManager.init();

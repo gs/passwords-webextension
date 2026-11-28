@@ -14,8 +14,8 @@ class ReplayManager {
     }
 
     /**
-     * Sends the queued changes of every server as soon as the extension is back online. The queue keeps the
-     * records that cannot be sent, so a failed replay is not lost and the next trigger tries again.
+     * Sends the queued changes of every server as soon as the extension is back online or a server was authorized.
+     * The queue keeps the records that cannot be sent, so a failed replay is not lost and the next trigger tries again.
      *
      * @return {Promise<void>}
      */
@@ -26,7 +26,7 @@ class ReplayManager {
         this._service = this._service ?? OfflineService;
 
         this._subscribe('offline:leave', () => { this.run().catch(ErrorManager.catch); });
-        this._subscribe('session:authorized', () => { this.run().catch(ErrorManager.catch); });
+        this._subscribe('server:added', () => { this.run().catch(ErrorManager.catch); });
     }
 
     /**
