@@ -75,14 +75,14 @@ class ServerManager {
 
         server.setStatus(server.STATUS_UNAUTHORIZED);
         if(!await checkHelper.check(true)) {
-            await this._addOfflineServer(server);
+            await this._addOfflineServer(server, api);
             return;
         }
         try {
             let result = await authHelper.authorize();
             this._authState.set(!this._authQueue.hasItems());
             if(!result) {
-                await this._addOfflineServer(server);
+                await this._addOfflineServer(server, api);
                 return;
             }
         } catch(e) {
@@ -109,19 +109,61 @@ class ServerManager {
      * gets a session and the cached keychain is the only way to unlock the vault.
      *
      * @param {Server} server
+     * @param {PasswordsClient} api
      * @returns {Promise<void>}
      * @private
      */
-    async _addOfflineServer(server) {
-        if(!OfflineService.offline) return;
+    async _addOfflineServer(server, api) {
+        try {
+            if(!OfflineService.offline || api.isAuthorized()) return;
 
-        let session = await this._offlineSession();
+            let serverId = server.getId();
 
-        if(!await session.canUnlockOffline(server.getId())) return;
+            // A second prompt for the same server would race the first one for the queue and the session.
+            if(this._authQueue.getItems().some((item) => item.getServerId() === serverId)) return;
 
-        // Mirrors SessionAuthorizationHelper: the vault is not usable until the queued item is answered.
-        this._authState.set(false);
-        await this._authQueue.push(this._makeOfflineAuthItem(server));
+            let session = await this._offlineSession();
+
+            if(!await session.canUnlockOffline(serverId)) return;
+
+            // The unlock material of a previous prompt is valid for one hour, so a restart inside that
+            // window does not have to ask again.
+            if(await session.unlock(api, null)) {
+                await this.registerOfflineServer(server);
+                return;
+            }
+
+            // Mirrors SessionAuthorizationHelper: the vault is not usable until the queued item is answered.
+            this._authState.set(false);
+            let item = this._makeOfflineAuthItem(server);
+            await this._authQueue.push(item);
+
+            if(item.getCancelled() || !item.getPassword()) return;
+
+            if(await session.unlock(api, item.getPassword())) await this.registerOfflineServer(server);
+        } catch(e) {
+            // A rejected queue item or an unavailable IndexedDB must not surface as a server load error.
+            ErrorManager.logError(e);
+        }
+    }
+
+    /**
+     * Registers a server whose vault was unlocked from the cached keychain. The default server setting is
+     * left alone: assigning it needs a reachable server. Task 12 calls this after an offline password
+     * prompt in another context.
+     *
+     * @param {Server} server
+     * @returns {Promise<void>}
+     */
+    async registerOfflineServer(server) {
+        let serverId = server.getId();
+        if(this._servers.hasOwnProperty(serverId)) return;
+
+        server.setStatus(server.STATUS_AUTHORIZED);
+        this._servers[serverId] = server;
+        this._authState.set(true);
+
+        await emitAsync('server:added', server);
     }
 
     /**
@@ -224,6 +266,8 @@ class ServerManager {
      */
     async deleteServer(server) {
         await this.removeServer(server);
+        await this._purgeOfflineData(server.getId());
+
         let serverId = server.getId(),
             api      = await ApiRepository.findById(serverId);
 
@@ -266,6 +310,25 @@ class ServerManager {
 
         // @TODO use custom error here
         throw new Error('No default configured');
+    }
+
+    /**
+     * Drops the offline copy of a server that is gone. Reloading a server keeps its cache: that copy is
+     * what still opens the vault while the server is unreachable.
+     *
+     * @param {String} serverId
+     * @returns {Promise<void>}
+     * @private
+     */
+    async _purgeOfflineData(serverId) {
+        try {
+            let deps = await OfflineDependencies.create();
+
+            await deps.cache.purgeServer(serverId);
+            await OfflineService.clearUnlock(serverId);
+        } catch(e) {
+            ErrorManager.logError(e);
+        }
     }
 
     /**

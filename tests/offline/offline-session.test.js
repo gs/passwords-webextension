@@ -213,4 +213,49 @@ describe('cacheKeychain', () => {
 
         expect(cache.setKeychain).not.toHaveBeenCalled();
     });
+
+    it('waits until the keychain is ready before exporting it', async () => {
+        let ready    = null,
+            keychain = {
+                ready   : () => new Promise((resolve) => { ready = resolve; }),
+                export  : vi.fn(() => 'keychain-text'),
+                listKeys: () => ['key']
+            },
+            client = {
+                getCseV1Encryption: () => ({getKeychain: () => keychain}),
+                getServer        : () => ({getId: () => SERVER_ID})
+            },
+            cache  = fakeCache();
+
+        let promise = new OfflineSession({cache, service: fakeService()}).cacheKeychain(client);
+        await Promise.resolve();
+
+        // The online keychain is imported from a sodium microtask, so an export before readiness would
+        // write a keychain without keys.
+        expect(keychain.export).not.toHaveBeenCalled();
+
+        ready();
+        await promise;
+
+        expect(cache.setKeychain).toHaveBeenCalledWith(SERVER_ID, 'keychain-text');
+    });
+
+    it('skips an empty keychain', async () => {
+        let client = realClient();
+        await client.getClass('service.encryption').ready();
+
+        let empty = client.getClass('keychain.csev1', null, PASSWORD);
+        empty.import(empty.export());
+        client.getCseV1Encryption().setKeychain(empty);
+
+        let cache = fakeCache(),
+            warn  = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+        await new OfflineSession({cache, service: fakeService()}).cacheKeychain(client);
+
+        expect(empty.listKeys()).toEqual([]);
+        expect(cache.setKeychain).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalled();
+        warn.mockRestore();
+    });
 });

@@ -81,9 +81,20 @@ class OfflineSession {
     async cacheKeychain(client, password = null) {
         let keychain = client.getCseV1Encryption().getKeychain();
 
-        if(keychain === null || !await this._within(() => client.getClass('service.encryption').ready())) return;
+        if(keychain === null) return;
+
+        // The online keychain imports its text from a sodium microtask. Exporting before that import
+        // finished would cache a keychain without keys, so wait for the keychain instead of the encryption
+        // service, which is ready before the import runs.
+        if(!await this._within(() => keychain.ready())) return;
 
         let serverId = client.getServer().getId();
+
+        if(keychain.listKeys().length === 0) {
+            console.warn('Skipped caching an empty keychain', serverId);
+
+            return;
+        }
 
         await this._cache.setKeychain(serverId, keychain.export());
 
