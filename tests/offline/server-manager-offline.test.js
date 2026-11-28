@@ -164,6 +164,67 @@ describe('offline authorisation', () => {
         expect(ServerManager.isAuthorized.get()).toBe(true);
     });
 
+    it('asks again after a rejected password and registers on the next attempt', async () => {
+        OfflineService.enterOffline('network');
+        let unlock = vi.spyOn(OfflineSession.prototype, 'unlock')
+                       .mockResolvedValueOnce(false)
+                       .mockResolvedValueOnce(false)
+                       .mockResolvedValueOnce(true);
+        queue.push.mockImplementation(async (item) => {
+            item.setPassword(queue.push.mock.calls.length === 1 ? 'wrong-password':'user-password');
+
+            return item;
+        });
+
+        await ServerManager._addOfflineServer(SERVER, makeApi());
+
+        expect(queue.push).toHaveBeenCalledTimes(2);
+        expect(queue.push.mock.calls[1][0].getAccepted()).toBe(false);
+        expect(unlock.mock.calls.map((call) => call[1])).toEqual([null, 'wrong-password', 'user-password']);
+        expect(SERVER.setStatus).toHaveBeenCalledWith(SERVER.STATUS_AUTHORIZED);
+        expect(ServerManager._servers[SERVER_ID]).toBe(SERVER);
+        expect(ServerManager.isAuthorized.get()).toBe(true);
+    });
+
+    it('asks again when the offline unlock throws', async () => {
+        OfflineService.enterOffline('network');
+        let unlock = vi.spyOn(OfflineSession.prototype, 'unlock')
+                       .mockResolvedValueOnce(false)
+                       .mockRejectedValueOnce(new Error('IndexedDB unavailable'))
+                       .mockResolvedValueOnce(true);
+        queue.push.mockImplementation(async (item) => {
+            item.setPassword('user-password');
+
+            return item;
+        });
+
+        await ServerManager._addOfflineServer(SERVER, makeApi());
+
+        expect(queue.push).toHaveBeenCalledTimes(2);
+        expect(unlock).toHaveBeenCalledTimes(3);
+        expect(ServerManager._servers[SERVER_ID]).toBe(SERVER);
+        expect(ServerManager.isAuthorized.get()).toBe(true);
+    });
+
+    it('keeps the badge warning while another server is still prompting', async () => {
+        OfflineService.enterOffline('network');
+        let unlock = vi.spyOn(OfflineSession.prototype, 'unlock')
+                       .mockResolvedValueOnce(false)
+                       .mockResolvedValueOnce(true);
+        queue.hasItems = () => true;
+        queue.push.mockImplementation(async (item) => {
+            item.setPassword('user-password');
+
+            return item;
+        });
+
+        await ServerManager._addOfflineServer(SERVER, makeApi());
+
+        expect(unlock).toHaveBeenCalledTimes(2);
+        expect(ServerManager._servers[SERVER_ID]).toBe(SERVER);
+        expect(ServerManager.isAuthorized.get()).toBe(false);
+    });
+
     it('leaves everything untouched when the prompt is cancelled', async () => {
         OfflineService.enterOffline('network');
         let unlock = vi.spyOn(OfflineSession.prototype, 'unlock').mockResolvedValue(false),

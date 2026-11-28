@@ -136,13 +136,30 @@ class ServerManager {
             // Mirrors SessionAuthorizationHelper: the vault is not usable until the queued item is answered.
             this._authState.set(false);
             let item = this._makeOfflineAuthItem(server);
-            await this._authQueue.push(item);
 
-            if(item.getCancelled() || !item.getPassword()) return;
+            while(true) {
+                await this._authQueue.push(item);
 
-            if(await session.unlock(api, item.getPassword())) await this.registerOfflineServer(server);
+                if(item.getCancelled() || !item.getPassword()) return;
+
+                let unlocked = false;
+                try {
+                    unlocked = await session.unlock(api, item.getPassword());
+                } catch(e) {
+                    ErrorManager.logError(e);
+                }
+
+                if(unlocked) {
+                    await this.registerOfflineServer(server);
+                    return;
+                }
+
+                // Re-arming the answered item makes the popup show the failed attempt and ask again.
+                item.setAccepted(false).setFeedback('AuthorizationFailedText');
+            }
         } catch(e) {
             // A rejected queue item or an unavailable IndexedDB must not surface as a server load error.
+            this._authState.set(!this._authQueue.hasItems());
             ErrorManager.logError(e);
         }
     }
@@ -161,7 +178,7 @@ class ServerManager {
 
         server.setStatus(server.STATUS_AUTHORIZED);
         this._servers[serverId] = server;
-        this._authState.set(true);
+        this._authState.set(!this._authQueue.hasItems());
 
         await emitAsync('server:added', server);
     }
