@@ -1033,9 +1033,14 @@ describe('synthesize create', () => {
         expect(data.id).toMatch(/^[0-9a-f-]{36}$/);
         expect(data.revision).toBe(1);
         expect(records.get(`s1/password/${data.id}`).localState).toBe('pending');
-        expect(queue.enqueue).toHaveBeenCalledWith({
-            serverId: 's1', path: '1.0/password/create', method: 'POST', body: {label: 'x', cseType: 'CSEv1r1'}
-        });
+        expect(queue.enqueue).toHaveBeenCalledWith(
+            expect.objectContaining({
+                serverId: 's1',
+                path    : '1.0/password/create',
+                method  : 'POST',
+                body    : {label: 'x', cseType: 'CSEv1r1', id: data.id}
+            })
+        );
     });
 });
 
