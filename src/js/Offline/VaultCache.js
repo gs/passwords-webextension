@@ -47,6 +47,23 @@ export default class VaultCache {
         await this._touch(serverId);
     }
 
+    async prune(type, serverId, ids) {
+        let store = STORE_BY_TYPE[type],
+            keep = new Set(ids),
+            records = await this._store.getAllByServer(store, serverId),
+            removed = 0;
+
+        for(let record of records) {
+            if(keep.has(record.data?.id)) continue;
+            if(record.localState !== 'synced') continue;
+
+            await this._store.delete(store, record.key);
+            removed++;
+        }
+
+        return removed;
+    }
+
     async getItems(type, serverId) {
         let records = await this._store.getAllByServer(STORE_BY_TYPE[type], serverId);
 
@@ -115,6 +132,12 @@ export default class VaultCache {
         let record = await this._store.get('meta', serverId);
 
         return record?.idMap ?? {};
+    }
+
+    async hasSync(serverId) {
+        let record = await this._store.get('meta', serverId);
+
+        return record?.lastSync != null;
     }
 
     async _touch(serverId) {

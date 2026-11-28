@@ -2,6 +2,7 @@ const ITEM = '(?:password|folder|tag)';
 const READ_RE = new RegExp(`^1\\.0/${ITEM}/(?:list|find|show)$`);
 const WRITE_RE = new RegExp(`^1\\.0/${ITEM}/(?:create|update|delete|restore)$`);
 const TYPE_RE = /^1\.0\/(password|folder|tag)\//;
+const OPERATION_METHOD = {create: 'POST', update: 'PATCH', delete: 'DELETE', restore: 'PATCH'};
 const TIMEOUT = 10000;
 
 function classify(path) {
@@ -18,6 +19,12 @@ function typeOf(path) {
     return match === null ? null : match[1];
 }
 
+function methodFor(path, fallback) {
+    let match = /\/(create|update|delete|restore)$/.exec(path);
+
+    return match === null ? fallback : OPERATION_METHOD[match[1]];
+}
+
 function jsonResponse(data, status = 200) {
     return new Response(JSON.stringify(data), {status, headers: {'content-type': 'application/json'}});
 }
@@ -28,10 +35,13 @@ function isNetworkError(error) {
 
 async function withTimeout(send, url, options) {
     let controller = new AbortController(),
-        timer = setTimeout(() => controller.abort(), TIMEOUT);
+        timer = setTimeout(() => controller.abort(), TIMEOUT),
+        signal = options.signal
+            ? (AbortSignal.any ? AbortSignal.any([options.signal, controller.signal]) : options.signal)
+            : controller.signal;
 
     try {
-        return await send(url, {...options, signal: controller.signal});
+        return await send(url, {...options, signal});
     } finally {
         clearTimeout(timer);
     }
@@ -47,6 +57,30 @@ async function readCached(meta, deps) {
     return await deps.cache.getItems(type, meta.serverId);
 }
 
+function isJson(response) {
+    let type = response.headers.get('content-type') ?? '';
+
+    return response.ok && type.includes('application/json');
+}
+
+// The cache is best effort: a failing write must not reject a response the server already sent.
+async function writeCache(meta, response, deps) {
+    if(!isJson(response)) return;
+
+    try {
+        let data = await response.clone().json(),
+            items = Array.isArray(data) ? data : [data];
+
+        await deps.cache.putItems(typeOf(meta.path), meta.serverId, items);
+
+        if(meta.path.endsWith('/list')) {
+            await deps.cache.prune(typeOf(meta.path), meta.serverId, items.map((item) => item.id));
+        }
+    } catch(error) {
+        console.warn('Offline cache write failed', error);
+    }
+}
+
 async function handle(meta, url, options, send, deps) {
     let kind = classify(meta.path);
 
@@ -56,10 +90,7 @@ async function handle(meta, url, options, send, deps) {
         try {
             let response = await withTimeout(send, url, options);
 
-            if(kind === 'read' && response.ok) {
-                let data = await response.clone().json();
-                await deps.cache.putItems(typeOf(meta.path), meta.serverId, Array.isArray(data) ? data : [data]);
-            }
+            if(kind === 'read') await writeCache(meta, response, deps);
 
             return response;
         } catch(error) {
@@ -69,14 +100,19 @@ async function handle(meta, url, options, send, deps) {
     }
 
     if(kind === 'write') {
-        let data = await deps.queue.enqueue({serverId: meta.serverId, path: meta.path, method: meta.method, body: meta.body});
+        let data = await deps.queue.enqueue(
+            {serverId: meta.serverId, path: meta.path, method: methodFor(meta.path, meta.method), body: meta.body}
+        );
         return jsonResponse(data);
     }
 
     let cached = await readCached(meta, deps);
 
-    // An empty list means the type was never synced for this server, so there is nothing to serve.
-    if(cached === null || (Array.isArray(cached) && cached.length === 0)) {
+    // An empty cache only means "never synced" for a server without a completed sync; a synced
+    // server legitimately answers with an empty list when it holds no items of that type.
+    if(cached === null) return jsonResponse({message: 'No cached data available offline'}, 503);
+
+    if(Array.isArray(cached) && cached.length === 0 && !(await deps.cache.hasSync(meta.serverId))) {
         return jsonResponse({message: 'No cached data available offline'}, 503);
     }
 

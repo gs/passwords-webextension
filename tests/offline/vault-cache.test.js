@@ -80,4 +80,30 @@ describe('VaultCache', () => {
     it('treats a missing record as not stale', () => {
         expect(cache.isStale(null)).toBe(false);
     });
+
+    it('reports sync state per server', async () => {
+        expect(await cache.hasSync('s1')).toBe(false);
+
+        await cache.putItems('password', 's1', []);
+
+        expect(await cache.hasSync('s1')).toBe(true);
+        expect(await cache.hasSync('s2')).toBe(false);
+    });
+
+    it('prunes synced records the server no longer has', async () => {
+        await cache.putItems('password', 's1', [{id: 'p1'}, {id: 'p2'}]);
+
+        let removed = await cache.prune('password', 's1', ['p1']);
+
+        expect(removed).toBe(1);
+        expect((await cache.getItems('password', 's1')).map((i) => i.id)).toEqual(['p1']);
+    });
+
+    it('keeps pending records when pruning', async () => {
+        await cache.putItems('password', 's1', [{id: 'local'}], 'pending');
+        await cache.putItems('password', 's1', [{id: 'p2'}]);
+
+        expect(await cache.prune('password', 's1', ['p2'])).toBe(0);
+        expect(await cache.getRecord('password', 's1', 'local')).not.toBe(null);
+    });
 });
