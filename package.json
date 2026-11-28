@@ -16,7 +16,9 @@
         "msg:desc:sync": "node --no-warnings --experimental-json-modules scripts/message-description-sync.mjs",
         "edge:publish": "node --no-warnings --experimental-json-modules scripts/ms-edge-publish.mjs",
         "firefox:amo-metadata": "node --no-warnings --experimental-json-modules scripts/firefox-amo-metadata.mjs",
-        "ajv:compile": "ajv compile --spec=draft2020 -s src/js/Schema/Theme.schema.json -o src/js/Schema/ThemeSchema.js"
+        "ajv:compile": "ajv compile --spec=draft2020 -s src/js/Schema/Theme.schema.json -o src/js/Schema/ThemeSchema.js",
+        "test": "vitest run",
+        "test:watch": "vitest"
     },
     "devDependencies": {
         "@fortawesome/fontawesome-free": "^5.15.4",
@@ -24,6 +26,7 @@
         "copy-webpack-plugin": "^10.2.4",
         "css-loader": "^6.7.3",
         "css-minimizer-webpack-plugin": "^3.4.1",
+        "fake-indexeddb": "^6.2.8",
         "file-loader": "^6.2.0",
         "mini-css-extract-plugin": "^2.7.2",
         "passwords-client": "1.0.0-alpha.6095",
@@ -35,6 +38,7 @@
         "ua-parser-js": "^1.0.32",
         "url-loader": "^4.1.1",
         "url-parse": "^1.5.3",
+        "vitest": "^5.1.2",
         "vue": "^2.7.14",
         "vue-loader": "^15.10.1",
         "vue-qrcode-reader": "3.1.0",
