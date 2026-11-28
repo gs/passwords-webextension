@@ -1,0 +1,64 @@
+import {describe, it, expect, beforeEach} from 'vitest';
+import CacheStore from '@js/Offline/CacheStore';
+import VaultCache from '@js/Offline/VaultCache';
+
+let cache, clock;
+
+beforeEach(async () => {
+    let store = new CacheStore('test-vault');
+    await store.open();
+    for(let name of CacheStore.STORES) await store.clear(name);
+
+    clock = 1000;
+    cache = new VaultCache(store, () => clock);
+});
+
+describe('VaultCache', () => {
+    it('stores and reads items per server', async () => {
+        await cache.putItems('password', 's1', [{id: 'p1', label: 'a'}, {id: 'p2', label: 'b'}]);
+        await cache.putItems('password', 's2', [{id: 'p3', label: 'c'}]);
+
+        expect((await cache.getItems('password', 's1')).map((i) => i.id)).toEqual(['p1', 'p2']);
+        expect((await cache.getItem('password', 's1', 'p2')).label).toBe('b');
+    });
+
+    it('hides cache metadata from api data', async () => {
+        await cache.putItems('password', 's1', [{id: 'p1', label: 'a'}]);
+        let record = await cache.getRecord('password', 's1', 'p1');
+        let data = cache.toApiData(record);
+
+        expect(data.label).toBe('a');
+        expect(data.localState).toBeUndefined();
+        expect(data.cachedAt).toBeUndefined();
+        expect(data.key).toBeUndefined();
+    });
+
+    it('marks stale entries after 7 days', async () => {
+        await cache.putItems('password', 's1', [{id: 'p1'}]);
+        let record = await cache.getRecord('password', 's1', 'p1');
+
+        expect(cache.isStale(record)).toBe(false);
+        clock += VaultCache.READ_TTL + 1;
+        expect(cache.isStale(record)).toBe(true);
+    });
+
+    it('purges one server without touching others', async () => {
+        await cache.putItems('password', 's1', [{id: 'p1'}]);
+        await cache.putItems('password', 's2', [{id: 'p2'}]);
+        await cache.setKeychain('s1', 'ciphertext');
+
+        await cache.purgeServer('s1');
+
+        expect((await cache.getItems('password', 's1')).length).toBe(0);
+        expect((await cache.getItems('password', 's2')).length).toBe(1);
+        expect(await cache.getKeychain('s1')).toBe(null);
+    });
+
+    it('stores id map and keychain', async () => {
+        await cache.setKeychain('s1', 'abc', {cseMode: 'CSEv1r1'});
+        await cache.setIdMap('s1', {temp: 'real'});
+
+        expect(await cache.getKeychain('s1')).toBe('abc');
+        expect(await cache.getIdMap('s1')).toEqual({temp: 'real'});
+    });
+});
