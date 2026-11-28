@@ -1,7 +1,8 @@
 import Server from '@js/Models/Server/Server';
 import ServerRepository from '@js/Repositories/ServerRepository';
 import PasswordsClient from 'passwords-client';
-import EnhancedClassLoader from 'passwords-client/enhanced-class-loader';
+import OfflineClassLoader from '@js/Offline/OfflineClassLoader';
+import OfflineDependencies from '@js/Offline/OfflineDependencies';
 import SystemService from '@js/Services/SystemService';
 import ErrorManager from "@js/Manager/ErrorManager";
 
@@ -74,7 +75,10 @@ class ApiRepository {
 
         for(let server of servers) {
             if(!this._api.hasOwnProperty(server.getId())) {
-                let classes = new EnhancedClassLoader({'model.server': Server, 'logger': ErrorManager});
+                let classes = new OfflineClassLoader(
+                    {'model.server': Server, 'logger': ErrorManager},
+                    await OfflineDependencies.create()
+                );
                 this._api[server.getId()] = new PasswordsClient(server, config, classes);
             }
         }
