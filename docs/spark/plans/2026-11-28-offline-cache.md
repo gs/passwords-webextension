@@ -2094,6 +2094,71 @@ import OfflineBanner from '@vue/Components/Popup/OfflineBanner';
 // w components: {..., 'offline-banner': OfflineBanner}
 ```
 
+- [ ] **Step 5b: Synchronizacja stanu offline między kontekstami**
+
+`OfflineService` żyje w module, więc instancja w service workerze i instancja w popupie to dwa różne obiekty — flaga ustawiona w tle nie jest widoczna w popupie. Stan musi jechać przez `chrome.storage.session` (MV3 rozgłasza `onChanged` między kontekstami).
+
+W `src/js/Offline/OfflineService.js` dodaj zapis stanu i nasłuch:
+
+```js
+    async enterOffline(reason = 'unknown') {
+        if(this._offline) return;
+
+        this._offline = true;
+        this._reason = reason;
+        await this._setItem('offline.state', {offline: true, reason});
+        this._emit('offline:enter', {reason});
+    }
+
+    async leaveOffline() {
+        if(!this._offline) return;
+
+        this._offline = false;
+        this._reason = null;
+        await this._setItem('offline.state', {offline: false, reason: null});
+        this._emit('offline:leave');
+    }
+
+    applyRemoteState(state) {
+        if(!state) return;
+
+        let wasOffline = this._offline;
+        this._offline = state.offline === true;
+        this._reason = state.reason ?? null;
+
+        if(wasOffline !== this._offline) {
+            this._emit(this._offline ? 'offline:enter' : 'offline:leave', {reason: this._reason, remote: true});
+        }
+    }
+
+    async loadState() {
+        this.applyRemoteState(await this._getItem('offline.state'));
+
+        return this._offline;
+    }
+```
+
+W `OfflineBanner.vue` zamień `mounted()` na wersję, która najpierw czyta stan, a potem słucha `onChanged`:
+
+```js
+        async mounted() {
+            subscribe('offline:enter', () => { this.offline = true; this.refresh(); });
+            subscribe('offline:leave', () => { this.offline = false; this.pending = 0; });
+
+            await OfflineService.loadState();
+            this.offline = OfflineService.offline;
+
+            let area = (await import('@js/Services/SystemService')).default.getBrowserApi().storage?.session;
+            area?.onChanged.addListener((changes) => {
+                if(changes['offline.state']) OfflineService.applyRemoteState(changes['offline.state'].newValue);
+            });
+
+            this.refresh();
+        },
+```
+
+Uwaga: `enterOffline`/`leaveOffline` stają się `async`; wołający (`ConnectionErrorHelper`, `OfflineApiRequest`) nie mogą na nich czekać w ścieżce błędu — wywołanie bez `await` jest w porządku (zapis do storage jest best-effort).
+
 - [ ] **Step 6: Tłumaczenia**
 
 W `src/platform/generic/_locales/en/messages.json` dodaj trzy wpisy (zachowaj format pliku):
