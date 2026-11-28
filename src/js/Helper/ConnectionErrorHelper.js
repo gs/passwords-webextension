@@ -39,10 +39,9 @@ export default class ConnectionErrorHelper {
         } else if(error instanceof TypeError && (error.message.substr(0, 12) === 'NetworkError' || error.message === 'Failed to fetch')) {
             OfflineService.enterOffline('network');
 
-            let offlineTitle = ['ServerOfflineTitle', server.getLabel()],
-                options      = {reload: 'ServerOfflineReload'};
+            let options = {reload: 'ServerNetworkErrorReload'};
 
-            ToastService.create({message: 'ServerNetworkErrorOffline', title: offlineTitle, tags, options, default: true, ttl: 0, type: 'warning'})
+            ToastService.create({message: 'ServerNetworkError', title, tags, options, default: true, ttl: 0, type: 'warning'})
                         .then((c) => {
                             if(c) this._reloadServer(server.getId()).catch(ErrorManager.catch);
                         })

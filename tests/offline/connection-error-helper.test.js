@@ -2,9 +2,10 @@ import {describe, it, expect, vi, beforeEach} from 'vitest';
 
 const enterOffline = vi.fn();
 const removeServer = vi.fn();
+const reloadServer = vi.fn();
 
 vi.mock('@js/Offline/OfflineService', () => ({default: {enterOffline}}));
-vi.mock('@js/Manager/ServerManager', () => ({default: {removeServer}}));
+vi.mock('@js/Manager/ServerManager', () => ({default: {removeServer, reloadServer}}));
 vi.mock('@js/Repositories/ApiRepository', () => ({default: {findById: vi.fn()}}));
 vi.mock('@js/Repositories/ServerRepository', () => ({default: {update: vi.fn(), findById: vi.fn()}}));
 vi.mock('@js/Services/ToastService', () => ({default: {create: vi.fn(async () => null)}}));
@@ -21,6 +22,25 @@ describe('ConnectionErrorHelper offline branch', () => {
         await new ConnectionErrorHelper().processError(new TypeError('Failed to fetch'), server);
 
         expect(enterOffline).toHaveBeenCalledWith('network');
+        expect(removeServer).not.toHaveBeenCalled();
+    });
+
+    it('reloads the server when the offline toast is accepted', async () => {
+        const ConnectionErrorHelper = (await import('@js/Helper/ConnectionErrorHelper')).default;
+        const ServerRepository = (await import('@js/Repositories/ServerRepository')).default;
+        const ToastService = (await import('@js/Services/ToastService')).default;
+        const server = {getId: () => 's1', getLabel: () => 'srv', setEnabled: vi.fn(), setStatus: vi.fn()};
+
+        ServerRepository.findById.mockResolvedValue(server);
+        ToastService.create.mockResolvedValue('reload');
+
+        await new ConnectionErrorHelper().processError(new TypeError('Failed to fetch'), server);
+        await vi.waitFor(() => expect(reloadServer).toHaveBeenCalledWith(server));
+
+        const config = ToastService.create.mock.calls[0][0];
+        expect(config.message).toBe('ServerNetworkError');
+        expect(config.options).toEqual({reload: 'ServerNetworkErrorReload'});
+        expect(ServerRepository.findById).toHaveBeenCalledWith('s1');
         expect(removeServer).not.toHaveBeenCalled();
     });
 });
