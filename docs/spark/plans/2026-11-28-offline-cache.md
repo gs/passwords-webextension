@@ -319,7 +319,7 @@ describe('VaultCache', () => {
 
     it('hides cache metadata from api data', async () => {
         await cache.putItems('password', 's1', [{id: 'p1', label: 'a'}]);
-        let record = await cache.getItem('password', 's1', 'p1');
+        let record = await cache.getRecord('password', 's1', 'p1');
         let data = cache.toApiData(record);
 
         expect(data.label).toBe('a');
@@ -330,7 +330,7 @@ describe('VaultCache', () => {
 
     it('marks stale entries after 7 days', async () => {
         await cache.putItems('password', 's1', [{id: 'p1'}]);
-        let record = await cache.getItem('password', 's1', 'p1');
+        let record = await cache.getRecord('password', 's1', 'p1');
 
         expect(cache.isStale(record)).toBe(false);
         clock += VaultCache.READ_TTL + 1;
