@@ -36,14 +36,18 @@ let classes = new EnhancedClassLoader({'model.server': Server, 'logger': ErrorMa
 this._api[server.getId()] = new PasswordsClient(server, config, classes);
 ```
 
-`BasicPasswordsClient.getRequest()` rozwiązuje klasę przez loader (`getClass('network.api-request', ...)`).
-Dodajemy trzeci wpis:
+`BasicPasswordsClient.getRequest(path, type = 'request')` rozwiązuje klasę przez loader
+(`getClass('network.request', ...)` — właśnie ta nazwa, `network.api-request` nie istnieje).
+Dodajemy wpis nadpisujący:
 
 ```js
-'network.api-request': (...args) => new OfflineApiRequest(...args)
+'network.request': (...args) => OfflineApiRequest.wrap(baseRequest(...args))
 ```
 
-`OfflineApiRequest` (w naszym kodzie) dziedziczy z `passwords-client` `ApiRequest` i nadpisuje
+Uwaga: paczka nie eksportuje `./src/*` w `exports`, więc nie da się zaimportować `ApiRequest`.
+Konstruktor bazowy bierzemy z `super._getDefaultClasses()['network.request']`.
+
+`OfflineApiRequest.wrap()` (w naszym kodzie) dostaje gotową instancję `ApiRequest` i nadpisuje
 `_executeRequest(url, options)`:
 
 - **online**: `response = await super._executeRequest(url, options)`; zapis `response.clone()` do
@@ -87,7 +91,7 @@ multi-server działa bez dodatkowej pracy.
 | `passwords` | `[serverId, id]` | `ciphertextJson`, `revision`, `edited`, `localState`, `cachedAt` |
 | `folders` | `[serverId, id]` | jak wyżej |
 | `tags` | `[serverId, id]` | jak wyżej |
-| `meta` | `serverId` | `keychainCSEv1r1` (zaszyfrowany), `lastSync`, `cseMode`, `apiVersion` |
+| `meta` | `serverId` | `keychainCSEv1r1` (zaszyfrowany), `lastSync`, `cseMode`, `apiVersion`, `idMap` |
 | `mutations` | autoIncrement | `serverId`, `path`, `method`, `body`, `createdAt`, `attempts`, `state`, `itemKey` |
 | `conflicts` | `[serverId, itemType, itemId]` | `local`, `remote`, `detectedAt` |
 
