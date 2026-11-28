@@ -24,4 +24,12 @@ describe('CacheStore', () => {
         await store.deleteByServer('passwords', 's1');
         expect((await store.getAll('passwords')).map((r) => r.key)).toEqual(['s2/p2']);
     });
+
+    it('rejects with the real error on async request failures', async () => {
+        await store._run('meta', 'readwrite', (objectStore) => objectStore.add({key: 'dup'}));
+
+        await expect(
+            store._run('meta', 'readwrite', (objectStore) => objectStore.add({key: 'dup'}))
+        ).rejects.toMatchObject({name: 'ConstraintError'});
+    });
 });

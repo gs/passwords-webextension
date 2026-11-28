@@ -85,9 +85,9 @@ export default class CacheStore {
             let transaction = db.transaction([store], mode),
                 request = operation(transaction.objectStore(store));
 
+            request.onerror = () => reject(request.error);
             transaction.oncomplete = () => resolve(request ? request.result : undefined);
-            transaction.onerror = () => reject(transaction.error);
-            transaction.onabort = () => reject(transaction.error);
+            transaction.onabort = () => reject(transaction.error ?? request?.error ?? new Error('Transaction aborted'));
         });
     }
 }
