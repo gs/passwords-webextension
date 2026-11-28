@@ -37,6 +37,8 @@ export default class ConnectionErrorHelper {
         } else if(error instanceof HttpError) {
             message = ['ServerHttpError', error.message];
         } else if(error instanceof TypeError && (error.message.substr(0, 12) === 'NetworkError' || error.message === 'Failed to fetch')) {
+            if(OfflineService.offline) return;
+
             OfflineService.enterOffline('network');
 
             let options = {reload: 'ServerNetworkErrorReload'};
