@@ -90,6 +90,16 @@ describe('VaultCache', () => {
         expect(await cache.hasSync('s2')).toBe(false);
     });
 
+    it('does not mark the server as synced when writing local pending items', async () => {
+        await cache.putItems('password', 's1', [{id: 'local', label: 'x'}], 'pending');
+
+        expect(await cache.hasSync('s1')).toBe(false);
+
+        await cache.putItems('password', 's1', [{id: 'p1', label: 'y'}]);
+
+        expect(await cache.hasSync('s1')).toBe(true);
+    });
+
     it('prunes synced records the server no longer has', async () => {
         await cache.putItems('password', 's1', [{id: 'p1'}, {id: 'p2'}]);
 

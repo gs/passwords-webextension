@@ -44,7 +44,8 @@ export default class VaultCache {
             );
         }
 
-        await this._touch(serverId);
+        // Only a server response proves a completed sync; local pending writes must not satisfy hasSync().
+        if(localState === 'synced') await this._touch(serverId);
     }
 
     async prune(type, serverId, ids) {

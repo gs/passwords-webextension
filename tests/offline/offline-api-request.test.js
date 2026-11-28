@@ -139,7 +139,7 @@ describe('handle offline', () => {
         expect(await response.json()).toEqual([]);
     });
 
-    it('delegates writes to the queue', async () => {
+    it('delegates writes to the queue and answers with a synthetic json response', async () => {
         service.offline = true;
         let response = await handle(
             {serverId, path: '1.0/password/create', method: 'POST', body: {label: 'x'}}, 'u', {}, vi.fn(), deps
@@ -147,6 +147,11 @@ describe('handle offline', () => {
 
         expect(queue.enqueue).toHaveBeenCalled();
         expect(response.status).toBe(200);
+        expect(response.headers.get('content-type')).toContain('application/json');
+
+        let data = await response.json();
+        expect(data.id).toMatch(/^[0-9a-f-]{36}$/);
+        expect(data.revision).toBe(1);
     });
 
     it('queues create as POST and delete as DELETE', async () => {
