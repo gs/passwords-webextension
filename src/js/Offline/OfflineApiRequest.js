@@ -86,7 +86,15 @@ async function writeCache(meta, response, deps) {
 async function handle(meta, url, options, send, deps) {
     let kind = classify(meta.path);
 
-    if(kind === 'ignored') return await send(url, options);
+    if(kind === 'ignored') {
+        let response = await withTimeout(send, url, options);
+
+        // Ignored endpoints always reach the network, so they are the only probe available once the
+        // context is offline; a successful keepalive or settings call proves the server is reachable.
+        if(deps.service.offline && typeof deps.service.leaveOffline === 'function') deps.service.leaveOffline();
+
+        return response;
+    }
 
     if(!deps.service.offline) {
         try {

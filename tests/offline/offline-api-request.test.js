@@ -162,6 +162,18 @@ describe('handle offline', () => {
         expect(await response.json()).toEqual([]);
     });
 
+    it('serves a read from the cache without probing the network', async () => {
+        service.offline = true;
+        cache.items.set('s1/password', ITEMS);
+        let send = vi.fn();
+
+        let response = await handle({serverId, path: '1.0/password/list'}, 'u', {}, send, deps);
+
+        expect(send).not.toHaveBeenCalled();
+        expect(service.leaveOffline).not.toHaveBeenCalled();
+        expect(await response.json()).toEqual(ITEMS);
+    });
+
     it('delegates writes to the queue and answers with a synthetic json response', async () => {
         service.offline = true;
         let response = await handle(
@@ -184,6 +196,32 @@ describe('handle offline', () => {
 
         expect(queue.enqueue.mock.calls[0][0].method).toBe('POST');
         expect(queue.enqueue.mock.calls[1][0].method).toBe('DELETE');
+    });
+});
+
+describe('handle ignored endpoints', () => {
+    it('probes the network while offline and clears the flag', async () => {
+        service.offline = true;
+        let send = vi.fn(async () => new Response(JSON.stringify({}), {
+            status: 200, headers: {'content-type': 'application/json'}
+        }));
+
+        let response = await handle({serverId, path: '1.0/session/keepalive'}, 'u', {}, send, deps);
+
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(service.leaveOffline).toHaveBeenCalledTimes(1);
+        expect(response.status).toBe(200);
+    });
+
+    it('keeps the offline flag when the probe fails and lets the error propagate', async () => {
+        service.offline = true;
+        let send = vi.fn(async () => { throw new TypeError('Failed to fetch'); });
+
+        await expect(handle({serverId, path: '1.0/session/keepalive'}, 'u', {}, send, deps))
+            .rejects.toThrow('Failed to fetch');
+
+        expect(service.enterOffline).not.toHaveBeenCalled();
+        expect(service.leaveOffline).not.toHaveBeenCalled();
     });
 });
 
