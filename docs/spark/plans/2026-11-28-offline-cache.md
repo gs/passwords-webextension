@@ -1912,12 +1912,13 @@ import OfflineService from '@js/Offline/OfflineService';
 
 ```js
 } else if(error instanceof TypeError && (error.message.substr(0, 12) === 'NetworkError' || error.message === 'Failed to fetch')) {
+    if(OfflineService.offline) return;
+
     OfflineService.enterOffline('network');
 
-    let title = ['ServerOfflineTitle', server.getLabel()],
-        options = {reload: 'ServerOfflineReload'};
+    let options = {reload: 'ServerNetworkErrorReload'};
 
-    ToastService.create({message: 'ServerNetworkErrorOffline', title, tags, options, default: true, ttl: 0, type: 'warning'})
+    ToastService.create({message: 'ServerNetworkError', title, tags, options, default: true, ttl: 0, type: 'warning'})
                 .then((c) => {
                     if(c) this._reloadServer(server.getId()).catch(ErrorManager.catch);
                 })
@@ -2347,9 +2348,13 @@ W `src/platform/generic/_locales/en/messages.json` dodaj trzy wpisy (zachowaj fo
 
 ```json
 "OfflineBannerLabel": {"message": "Offline — showing cached data"},
-"OfflineBannerSync": {"message": "Sync now"},
-"ServerNetworkErrorOffline": {"message": "Server unreachable. Working offline with cached data."}
+"OfflineBannerSync": {"message": "Sync now"}
 ```
+
+Uwaga: klucze muszą trafić do `src/platform/generic/_locales/en/messages.json`; pozostałe 23 lokalizacje nie są
+tłumaczone w ramach tego zadania (`default_locale: en`). Nie dodajemy kluczy, które nie są nigdzie użyte —
+w toastach offline używamy istniejących `ServerNetworkError` i `ServerNetworkErrorReload`, aby uniknąć
+nietłumaczonych napisów.
 
 - [ ] **Step 7: Uruchom testy i build**
 
