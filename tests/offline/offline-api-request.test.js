@@ -13,6 +13,7 @@ beforeEach(() => {
         putItems: vi.fn(async (type, sid, items) => { cache.items.set(`${sid}/${type}`, items); }),
         getItems: vi.fn(async (type, sid) => cache.items.get(`${sid}/${type}`) ?? []),
         getItem : vi.fn(async (type, sid, id) => (cache.items.get(`${sid}/${type}`) ?? []).find((i) => i.id === id) ?? null),
+        getRecord: vi.fn(async () => null),
         hasSync : vi.fn(async () => false),
         prune   : vi.fn(async () => 0)
     };

@@ -1,3 +1,5 @@
+import {synthesize} from '@js/Offline/OfflineWriteSynthesizer';
+
 const ITEM = '(?:password|folder|tag)';
 const READ_RE = new RegExp(`^1\\.0/${ITEM}/(?:list|find|show)$`);
 const WRITE_RE = new RegExp(`^1\\.0/${ITEM}/(?:create|update|delete|restore)$`);
@@ -100,10 +102,7 @@ async function handle(meta, url, options, send, deps) {
     }
 
     if(kind === 'write') {
-        let data = await deps.queue.enqueue(
-            {serverId: meta.serverId, path: meta.path, method: methodFor(meta.path, meta.method), body: meta.body}
-        );
-        return jsonResponse(data);
+        return jsonResponse(await synthesize(meta, deps));
     }
 
     let cached = await readCached(meta, deps);
@@ -136,5 +135,5 @@ function wrap(request, deps) {
     return request;
 }
 
-export {classify, handle, wrap, typeOf};
-export default {classify, handle, wrap, typeOf};
+export {classify, handle, wrap, methodFor, typeOf};
+export default {classify, handle, wrap, methodFor, typeOf};
