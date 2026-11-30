@@ -14,14 +14,32 @@ export default class Resolve extends AbstractController {
      * @param {Message} reply
      */
     async execute(message, reply) {
-        let result = await this._resolve(message.getPayload());
+        let result;
 
-        reply.setType('offline.conflicts.resolved')
-             .setPayload({success: result.success !== false, resolved: result.resolved === true});
+        try {
+            result = await this._resolve(message.getPayload());
+        } catch(error) {
+            // The caller waits for a reply, so every throw is answered here instead of rejecting: the conflict
+            // stays listed and the user can pick another action.
+            ErrorManager.logError(error);
+            result = {success: false, resolved: false, message: error.message};
+        }
+
+        reply.setType('offline.conflicts.resolved').setPayload({
+            success : result.success !== false,
+            resolved: result.resolved === true,
+            message : result.message ?? null
+        });
     }
 
-    async _resolve({serverId, itemType, itemId, action} = {}) {
+    async _resolve(payload) {
         try {
+            let {serverId, itemType, itemId, action} = payload ?? {};
+
+            if(![serverId, itemType, itemId].every((value) => typeof value === 'string' && value.length > 0)) {
+                return {success: false, resolved: false, message: 'Invalid conflict payload'};
+            }
+
             let {resolverFor} = await OfflineDependencies.create(),
                 resolver = resolverFor(serverId);
 
@@ -30,8 +48,6 @@ export default class Resolve extends AbstractController {
 
             return {success: false, resolved: false, message: `Unknown action ${action}`};
         } catch(error) {
-            // The options page renders the answer it asked for, so a failing resolution is reported here
-            // instead of rejecting: the conflict stays listed and the user can pick another action.
             ErrorManager.logError(error);
 
             return {success: false, resolved: false, message: error.message};

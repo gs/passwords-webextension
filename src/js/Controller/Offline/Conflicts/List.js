@@ -19,9 +19,9 @@ export default class List extends AbstractController {
 
     async _getConflicts() {
         try {
-            let {resolverFor} = await OfflineDependencies.create(),
+            let {resolverFor, cache} = await OfflineDependencies.create(),
                 servers = await ServerRepository.findAll(),
-                lists = await Promise.all(servers.map((server) => this._forServer(resolverFor, server)));
+                lists = await Promise.all(servers.map((server) => this._forServer(resolverFor, cache, server)));
 
             return lists.flat().sort((a, b) => a.detectedAt - b.detectedAt);
         } catch(error) {
@@ -31,11 +31,11 @@ export default class List extends AbstractController {
         }
     }
 
-    async _forServer(resolverFor, server) {
+    async _forServer(resolverFor, cache, server) {
         let serverId = server.getId(),
             conflicts = await resolverFor(serverId).list(serverId);
 
-        return conflicts.map((conflict) => {
+        return await Promise.all(conflicts.map(async(conflict) => {
             let match = OPERATION_RE.exec(conflict.path ?? '');
 
             return {
@@ -43,11 +43,11 @@ export default class List extends AbstractController {
                 serverLabel: server.getLabel(),
                 itemType   : conflict.itemType,
                 itemId     : conflict.itemId,
-                label      : conflict.local?.label ?? conflict.local?.id ?? conflict.itemId,
+                label      : conflict.local?.label ?? (await cache.getRecord(conflict.itemType, serverId, conflict.itemId))?.data?.label ?? conflict.itemId,
                 operation  : match === null ? null : match[1],
                 dead       : conflict.dead === true,
                 detectedAt : conflict.detectedAt ?? 0
             };
-        });
+        }));
     }
 }
