@@ -71,41 +71,67 @@ export default class ConflictResolver {
     }
 
     async retry(serverId, itemType, itemId) {
-        let conflict = await this._store.get('conflicts', `${serverId}/${itemType}/${itemId}`);
+        let key = `${serverId}/${itemType}/${itemId}`;
 
-        if(conflict === null) return {resolved: false};
+        // Discard deletes the queued mutations, so a retry that interleaves with it would put a pending
+        // mutation back for an item the user just discarded.
+        if(this._running.has(key)) return {resolved: false};
 
-        for(let record of await this._mutationsFor(serverId, itemId)) {
-            record.attempts = 0;
-            record.state = 'pending';
-            await this._store.put('mutations', record);
+        this._running.add(key);
+
+        try {
+            let conflict = await this._store.get('conflicts', key);
+
+            if(conflict === null) return {resolved: false};
+
+            for(let record of await this._mutationsFor(serverId, itemId)) {
+                record.attempts = 0;
+                record.state = 'pending';
+                await this._store.put('mutations', record);
+            }
+
+            await this._cache.setLocalState(itemType, serverId, itemId, 'pending');
+            await this._store.delete('conflicts', key);
+
+            return {resolved: true};
+        } finally {
+            this._running.delete(key);
         }
-
-        await this._cache.setLocalState(itemType, serverId, itemId, 'pending');
-        await this._store.delete('conflicts', `${serverId}/${itemType}/${itemId}`);
-
-        return {resolved: true};
     }
 
     async discard(serverId, itemType, itemId) {
-        let conflict = await this._store.get('conflicts', `${serverId}/${itemType}/${itemId}`);
+        let key = `${serverId}/${itemType}/${itemId}`;
 
-        if(conflict === null) return {resolved: false};
+        if(this._running.has(key)) return {resolved: false};
 
-        for(let record of await this._mutationsFor(serverId, itemId)) {
-            await this._store.delete('mutations', record.key);
+        this._running.add(key);
+
+        try {
+            let conflict = await this._store.get('conflicts', key);
+
+            if(conflict === null) return {resolved: false};
+
+            for(let record of await this._mutationsFor(serverId, itemId)) {
+                await this._store.delete('mutations', record.key);
+            }
+
+            await this._cache.removeItem(itemType, serverId, itemId);
+            await this._store.delete('conflicts', key);
+
+            return {resolved: true};
+        } finally {
+            this._running.delete(key);
         }
-
-        await this._cache.removeItem(itemType, serverId, itemId);
-        await this._store.delete('conflicts', `${serverId}/${itemType}/${itemId}`);
-
-        return {resolved: true};
     }
 
     async _mutationsFor(serverId, itemId) {
-        let records = await this._store.getAllByServer('mutations', serverId);
+        let records = await this._store.getAllByServer('mutations', serverId),
+            idMap = await this._cache.getIdMap(serverId),
+            // A queued create keeps the temporary local id while the conflict is keyed by the server id the
+            // replay assigned, so both ids have to match.
+            ids = new Set([itemId, ...Object.keys(idMap).filter((key) => idMap[key] === itemId)]);
 
-        return records.filter((record) => record.body?.id === itemId);
+        return records.filter((record) => ids.has(record.body?.id));
     }
 
     async _keepServer(serverId, itemType, itemId, remote) {

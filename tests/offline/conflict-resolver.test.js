@@ -206,6 +206,72 @@ describe('ConflictResolver', () => {
         expect(await cache.getItem('password', 's1', 'p1')).toBe(null);
     });
 
+    it('retries a dead-lettered write queued under the local id of a mapped item', async () => {
+        // The conflict is keyed by the server id while the queued create still carries the temporary local id.
+        await cache.setIdMap('s1', {L: 'p1'});
+        await store.put('mutations', {
+            key: 'm1', serverId: 's1', path: '1.0/password/create', method: 'POST',
+            body: {id: 'L', label: 'local'}, attempts: 5, state: 'dead', createdAt: 1
+        });
+        await store.put('conflicts', {
+            key: 's1/password/p1', serverId: 's1', itemType: 'password', itemId: 'p1',
+            local: {id: 'p1', label: 'local'}, remote: null, dead: true, detectedAt: 1
+        });
+
+        expect(await resolver.retry('s1', 'password', 'p1')).toEqual({resolved: true});
+
+        let [mutation] = await store.getAllByServer('mutations', 's1');
+        expect(mutation.state).toBe('pending');
+        expect(mutation.attempts).toBe(0);
+        expect((await store.getAllByServer('conflicts', 's1')).length).toBe(0);
+    });
+
+    it('retries a dead-lettered write once when called twice concurrently', async () => {
+        await store.put('mutations', {
+            key: 'm1', serverId: 's1', path: '1.0/password/update', method: 'PATCH',
+            body: {id: 'p1', label: 'local'}, attempts: 5, state: 'dead', createdAt: 1
+        });
+        await store.put('conflicts', {
+            key: 's1/password/p1', serverId: 's1', itemType: 'password', itemId: 'p1',
+            local: {id: 'p1', label: 'local'}, remote: null, dead: true, detectedAt: 1
+        });
+
+        let put = vi.spyOn(store, 'put');
+        let [first, second] = await Promise.all([
+            resolver.retry('s1', 'password', 'p1'),
+            resolver.retry('s1', 'password', 'p1')
+        ]);
+
+        expect([first, second]).toEqual([{resolved: true}, {resolved: false}]);
+        expect(put.mock.calls.filter(([name]) => name === 'mutations').length).toBe(1);
+
+        let [mutation] = await store.getAllByServer('mutations', 's1');
+        expect(mutation.state).toBe('pending');
+        expect(mutation.attempts).toBe(0);
+    });
+
+    it('runs only one of retry and discard for the same item', async () => {
+        await store.put('mutations', {
+            key: 'm1', serverId: 's1', path: '1.0/password/update', method: 'PATCH',
+            body: {id: 'p1', label: 'local'}, attempts: 5, state: 'dead', createdAt: 1
+        });
+        await store.put('conflicts', {
+            key: 's1/password/p1', serverId: 's1', itemType: 'password', itemId: 'p1',
+            local: {id: 'p1', label: 'local'}, remote: null, dead: true, detectedAt: 1
+        });
+
+        let retried = resolver.retry('s1', 'password', 'p1'),
+            discarded = resolver.discard('s1', 'password', 'p1');
+
+        expect(await Promise.all([retried, discarded])).toEqual([{resolved: true}, {resolved: false}]);
+
+        // Discard never got the key, so the mutation keeps the state retry left it in.
+        let mutations = await store.getAllByServer('mutations', 's1');
+        expect(mutations.length).toBe(1);
+        expect(mutations[0].state).toBe('pending');
+        expect((await store.getAllByServer('conflicts', 's1')).length).toBe(0);
+    });
+
     it('returns resolved false for actions on unknown entries', async () => {
         expect(await resolver.retry('s1', 'password', 'nope')).toEqual({resolved: false});
         expect(await resolver.discard('s1', 'password', 'nope')).toEqual({resolved: false});
