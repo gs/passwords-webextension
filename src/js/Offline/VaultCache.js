@@ -97,6 +97,17 @@ export default class VaultCache {
         return record;
     }
 
+    async removeItem(type, serverId, id) {
+        let key = `${serverId}/${id}`,
+            record = await this._store.get(STORE_BY_TYPE[type], key);
+
+        if(record === null) return false;
+
+        await this._store.delete(STORE_BY_TYPE[type], key);
+
+        return true;
+    }
+
     isStale(record) {
         if(!record?.cachedAt) return false;
 

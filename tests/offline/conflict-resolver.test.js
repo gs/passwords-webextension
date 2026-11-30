@@ -169,4 +169,45 @@ describe('ConflictResolver', () => {
 
         expect(typeof mutation.sequence).toBe('number');
     });
+
+    it('retries a dead-lettered write', async () => {
+        await store.put('mutations', {
+            key: 'm1', serverId: 's1', path: '1.0/password/update', method: 'PATCH',
+            body: {id: 'p1', label: 'local'}, attempts: 5, state: 'dead', createdAt: 1
+        });
+        await store.put('conflicts', {
+            key: 's1/password/p1', serverId: 's1', itemType: 'password', itemId: 'p1',
+            local: {id: 'p1', label: 'local'}, remote: null, dead: true, detectedAt: 1
+        });
+
+        expect(await resolver.retry('s1', 'password', 'p1')).toEqual({resolved: true});
+
+        let [mutation] = await store.getAllByServer('mutations', 's1');
+        expect(mutation.state).toBe('pending');
+        expect(mutation.attempts).toBe(0);
+        expect((await store.getAllByServer('conflicts', 's1')).length).toBe(0);
+    });
+
+    it('discards a dead-lettered write and its cached item', async () => {
+        await cache.putItems('password', 's1', [{id: 'p1', label: 'local'}]);
+        await store.put('mutations', {
+            key: 'm1', serverId: 's1', path: '1.0/password/update', method: 'PATCH',
+            body: {id: 'p1'}, attempts: 5, state: 'dead', createdAt: 1
+        });
+        await store.put('conflicts', {
+            key: 's1/password/p1', serverId: 's1', itemType: 'password', itemId: 'p1',
+            local: {id: 'p1'}, remote: null, dead: true, detectedAt: 1
+        });
+
+        expect(await resolver.discard('s1', 'password', 'p1')).toEqual({resolved: true});
+
+        expect(await store.getAllByServer('mutations', 's1')).toEqual([]);
+        expect((await store.getAllByServer('conflicts', 's1')).length).toBe(0);
+        expect(await cache.getItem('password', 's1', 'p1')).toBe(null);
+    });
+
+    it('returns resolved false for actions on unknown entries', async () => {
+        expect(await resolver.retry('s1', 'password', 'nope')).toEqual({resolved: false});
+        expect(await resolver.discard('s1', 'password', 'nope')).toEqual({resolved: false});
+    });
 });

@@ -120,4 +120,13 @@ describe('VaultCache', () => {
         expect(await cache.prune('password', 's1', ['p2'])).toBe(0);
         expect(await cache.getRecord('password', 's1', 'local')).not.toBe(null);
     });
+
+    it('removes a single cached item', async () => {
+        await cache.putItems('password', 's1', [{id: 'p1'}, {id: 'p2'}]);
+
+        expect(await cache.removeItem('password', 's1', 'p1')).toBe(true);
+        expect(await cache.getItem('password', 's1', 'p1')).toBe(null);
+        expect(await cache.getItem('password', 's1', 'p2')).not.toBe(null);
+        expect(await cache.removeItem('password', 's1', 'p1')).toBe(false);
+    });
 });
