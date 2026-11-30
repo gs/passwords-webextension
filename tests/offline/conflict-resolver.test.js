@@ -206,6 +206,28 @@ describe('ConflictResolver', () => {
         expect(await cache.getItem('password', 's1', 'p1')).toBe(null);
     });
 
+    it('discards only the dead write and keeps the newer pending change', async () => {
+        await store.put('mutations', {
+            key: 'm1', serverId: 's1', path: '1.0/password/update', method: 'PATCH',
+            body: {id: 'p1', label: 'dead'}, attempts: 5, state: 'dead', createdAt: 1
+        });
+        await store.put('mutations', {
+            key: 'm2', serverId: 's1', path: '1.0/password/update', method: 'PATCH',
+            body: {id: 'p1', label: 'newer'}, attempts: 0, state: 'pending', createdAt: 2
+        });
+
+        expect(await resolver.discard('s1', 'password', 'p1')).toEqual({resolved: true});
+
+        let mutations = await store.getAllByServer('mutations', 's1');
+        expect(mutations.map((record) => record.key)).toEqual(['m2']);
+        expect(mutations[0].state).toBe('pending');
+
+        let record = await cache.getRecord('password', 's1', 'p1');
+        expect(record.localState).toBe('pending');
+        expect(record.data.label).toBe('local');
+        expect((await store.getAllByServer('conflicts', 's1')).length).toBe(0);
+    });
+
     it('retries a dead-lettered write queued under the local id of a mapped item', async () => {
         // The conflict is keyed by the server id while the queued create still carries the temporary local id.
         await cache.setIdMap('s1', {L: 'p1'});

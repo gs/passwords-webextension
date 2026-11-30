@@ -1675,6 +1675,10 @@
         "message": "Discard",
         "description": "Button in the offline conflicts tab that deletes a rejected change and its cached item"
     },
+    "OfflineConflictDiscardConfirm": {
+        "message": "Discard this offline change? It will not be sent and the cached item will be removed.",
+        "description": "Confirmation shown before discarding a rejected offline write"
+    },
     "OfflineConflictDeadHint": {
         "message": "This change was rejected by the server and will not be retried automatically.",
         "description": "Hint in the offline conflicts tab for a change the server rejected permanently"

@@ -32,6 +32,7 @@
 
 <script>
     import MessageService from '@js/Services/MessageService';
+    import ToastService from '@js/Services/ToastService';
     import Translate from '@vue/Components/Translate';
     import ButtonField from '@vue/Components/Form/ButtonField';
 
@@ -75,6 +76,9 @@
 
                 if(this.isPending(conflict)) return;
 
+                // Discarding removes the rejected write and the cached item for good, so it is confirmed first.
+                if(action === 'discard' && !await this.confirmDiscard()) return;
+
                 this.pending.push(key);
                 this.$delete(this.errors, key);
 
@@ -101,6 +105,21 @@
                 }
 
                 await this.refresh();
+            },
+            async confirmDiscard() {
+                let confirm = await ToastService.create(
+                    {
+                        type     : 'info',
+                        title    : null,
+                        message  : 'OfflineConflictDiscardConfirm',
+                        closeable: false,
+                        ttl      : 0,
+                        options  : {yes: 'ButtonYes', no: 'ButtonNo'},
+                        modal    : true
+                    }
+                );
+
+                return confirm === 'yes';
             },
             pruneErrors(conflicts) {
                 let keys = conflicts.map((conflict) => this.key(conflict));

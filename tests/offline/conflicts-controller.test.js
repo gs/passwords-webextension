@@ -1,18 +1,22 @@
 import {describe, it, expect, vi, beforeEach} from 'vitest';
+import ErrorManager from '@js/Manager/ErrorManager';
 
 const findAll = vi.fn();
 const list = vi.fn();
 const getRecord = vi.fn();
+const replayRun = vi.fn();
 const resolverCalls = [];
+let retryResult = {resolved: true};
 const resolver = {
     list   : (...args) => list(...args),
     resolve: async (...args) => { resolverCalls.push(['resolve', ...args]); return {resolved: true}; },
-    retry  : async (...args) => { resolverCalls.push(['retry', ...args]); return {resolved: true}; },
+    retry  : async (...args) => { resolverCalls.push(['retry', ...args]); return retryResult; },
     discard: async (...args) => { resolverCalls.push(['discard', ...args]); return {resolved: true}; }
 };
 const cache = {getRecord};
 
 vi.mock('@js/Repositories/ServerRepository', () => ({default: {findAll}}));
+vi.mock('@js/Manager/ReplayManager', () => ({default: {run: (...args) => replayRun(...args)}}));
 vi.mock('@js/Offline/OfflineDependencies', () => ({
     default: {
         create: async () => ({resolverFor: () => resolver, cache})
@@ -21,6 +25,9 @@ vi.mock('@js/Offline/OfflineDependencies', () => ({
 
 beforeEach(() => {
     resolverCalls.length = 0;
+    retryResult = {resolved: true};
+    replayRun.mockReset();
+    replayRun.mockResolvedValue({sent: 1, failed: 0, conflicts: 0, dead: 0});
     list.mockReset();
     getRecord.mockReset();
     list.mockResolvedValue([{itemType: 'password', itemId: 'p1', local: {label: 'Mail'}, path: '1.0/password/update', dead: false, detectedAt: 1}]);
@@ -90,6 +97,41 @@ describe('offline.conflicts.resolve', () => {
         }
 
         expect(resolverCalls.map((call) => call[0])).toEqual(['retry', 'discard']);
+    });
+
+    it('replays the queue after a successful retry', async () => {
+        let answer = reply();
+        const Resolve = (await import('@js/Controller/Offline/Conflicts/Resolve')).default;
+
+        await new Resolve().execute({getPayload: () => ({serverId: 's1', itemType: 'password', itemId: 'p1', action: 'retry'})}, answer);
+
+        expect(answer.payload).toEqual({success: true, resolved: true, message: null});
+        expect(replayRun).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not replay when the retry was not applied', async () => {
+        retryResult = {resolved: false};
+        let answer = reply();
+        const Resolve = (await import('@js/Controller/Offline/Conflicts/Resolve')).default;
+
+        await new Resolve().execute({getPayload: () => ({serverId: 's1', itemType: 'password', itemId: 'p1', action: 'retry'})}, answer);
+
+        expect(answer.payload).toEqual({success: true, resolved: false, message: null});
+        expect(replayRun).not.toHaveBeenCalled();
+    });
+
+    it('keeps the retry reply successful when the replay fails', async () => {
+        replayRun.mockRejectedValue(new Error('replay failed'));
+        let logError = vi.spyOn(ErrorManager, 'logError').mockImplementation(() => {});
+        let answer = reply();
+        const Resolve = (await import('@js/Controller/Offline/Conflicts/Resolve')).default;
+
+        await new Resolve().execute({getPayload: () => ({serverId: 's1', itemType: 'password', itemId: 'p1', action: 'retry'})}, answer);
+
+        expect(answer.payload).toEqual({success: true, resolved: true, message: null});
+        expect(logError).toHaveBeenCalled();
+
+        logError.mockRestore();
     });
 
     it('never rejects on an unknown action', async () => {

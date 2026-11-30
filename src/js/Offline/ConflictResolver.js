@@ -1,3 +1,5 @@
+import {STATE_DEAD} from '@js/Offline/MutationQueue';
+
 const OPERATION_RE = /^1\.0\/(?:password|folder|tag)\/(create|update|delete|restore)$/;
 
 function operationOf(conflict) {
@@ -111,11 +113,20 @@ export default class ConflictResolver {
 
             if(conflict === null) return {resolved: false};
 
+            // Only the dead writes are given up on; anything queued after the dead letter is the user's
+            // newer intent and must survive.
             for(let record of await this._mutationsFor(serverId, itemId)) {
-                await this._store.delete('mutations', record.key);
+                if(record.state === STATE_DEAD) await this._store.delete('mutations', record.key);
             }
 
-            await this._cache.removeItem(itemType, serverId, itemId);
+            let remaining = await this._mutationsFor(serverId, itemId);
+
+            if(remaining.length === 0) {
+                await this._cache.removeItem(itemType, serverId, itemId);
+            } else {
+                await this._cache.setLocalState(itemType, serverId, itemId, 'pending');
+            }
+
             await this._store.delete('conflicts', key);
 
             return {resolved: true};

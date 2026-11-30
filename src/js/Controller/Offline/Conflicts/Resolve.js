@@ -43,7 +43,24 @@ export default class Resolve extends AbstractController {
             let {resolverFor} = await OfflineDependencies.create(),
                 resolver = resolverFor(serverId);
 
-            if(ACTIONS.includes(action)) return await resolver[action](serverId, itemType, itemId);
+            if(ACTIONS.includes(action)) {
+                let result = await resolver[action](serverId, itemType, itemId);
+
+                // A retried record is pending again, but nothing else would send it before the next network
+                // transition, so the replay is triggered here and its failure never changes the answer.
+                if(action === 'retry' && result?.resolved === true) {
+                    try {
+                        let {default: ReplayManager} = await import('@js/Manager/ReplayManager');
+
+                        await ReplayManager.run();
+                    } catch(error) {
+                        ErrorManager.logError(error);
+                    }
+                }
+
+                return result;
+            }
+
             if(POLICIES.includes(action)) return await resolver.resolve(serverId, itemType, itemId, action);
 
             return {success: false, resolved: false, message: `Unknown action ${action}`};
