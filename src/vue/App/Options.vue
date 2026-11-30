@@ -4,6 +4,7 @@
             <accounts slot="accounts"/>
             <theming slot="theming"/>
             <settings slot="other"/>
+            <offline slot="offline"/>
             <debug slot="debug"/>
         </tabs>
         <div id="toasts"></div>
@@ -15,11 +16,12 @@
     import Theming from '@vue/Components/Options/Theming';
     import Accounts from '@vue/Components/Options/Accounts';
     import Settings from '@vue/Components/Options/Settings';
+    import Offline from '@vue/Components/Options/Offline';
     import Debug from "@vue/Components/Options/Debug";
 
     export default {
         el        : '#app',
-        components: {Debug, Theming, Tabs, Accounts, Settings},
+        components: {Debug, Offline, Theming, Tabs, Accounts, Settings},
 
         computed: {
             tabs() {
@@ -35,6 +37,10 @@
                     other   : {
                         icon : 'sliders-h',
                         label: 'SettingsTabOther'
+                    },
+                    offline : {
+                        icon : 'cloud-download-alt',
+                        label: 'SettingsTabOffline'
                     },
                     debug   : {
                         icon : 'bug',

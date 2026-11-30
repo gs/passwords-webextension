@@ -67,6 +67,10 @@
         "message": "Debug",
         "description": "Label of the extension debugging tab in the extension settings"
     },
+    "SettingsTabOffline": {
+        "message": "Offline",
+        "description": "Label of the offline conflicts tab in the extension settings"
+    },
     "SettingsAccountsMain": {
         "message": "Default account for new passwords",
         "description": "Label of the option to choose the main account in the extension settings. This account will be used to synchronize settings accross apps, store new passwords and so on"
@@ -1646,5 +1650,33 @@
     "OfflineBannerSync": {
         "message": "Sync now",
         "description": "Link in the offline popup banner that sends the queued changes to the server"
+    },
+    "OfflineConflictsEmpty": {
+        "message": "Nothing to resolve. Changes made offline appear here when they cannot be sent.",
+        "description": "Placeholder in the offline conflicts tab when no conflict exists"
+    },
+    "OfflineConflictKeepLocal": {
+        "message": "Keep local",
+        "description": "Button in the offline conflicts tab that resolves a conflict with the local version"
+    },
+    "OfflineConflictKeepServer": {
+        "message": "Keep server",
+        "description": "Button in the offline conflicts tab that resolves a conflict with the server version"
+    },
+    "OfflineConflictDuplicate": {
+        "message": "Duplicate",
+        "description": "Button in the offline conflicts tab that keeps both versions of a conflicted item"
+    },
+    "OfflineConflictRetry": {
+        "message": "Retry",
+        "description": "Button in the offline conflicts tab that queues a rejected change again"
+    },
+    "OfflineConflictDiscard": {
+        "message": "Discard",
+        "description": "Button in the offline conflicts tab that deletes a rejected change and its cached item"
+    },
+    "OfflineConflictDeadHint": {
+        "message": "This change was rejected by the server and will not be retried automatically.",
+        "description": "Hint in the offline conflicts tab for a change the server rejected permanently"
     }
 }
