@@ -64,4 +64,32 @@ describe('OfflineDependencies', () => {
 
         expect(created[0].request._offlineBypass).toBe(true);
     });
+
+    it('binds a cached conflict resolver to the server it fetches from', async () => {
+        ApiRepository.findById.mockImplementation(async (serverId) => clientFor(serverId));
+
+        let deps = await dependencies(),
+            resolver = deps.resolverFor('s3');
+
+        await deps.store.put('conflicts', {
+            key       : 's3/password/real',
+            serverId  : 's3',
+            itemType  : 'password',
+            itemId    : 'real',
+            path      : '1.0/password/update',
+            method    : 'PATCH',
+            local     : {label: 'local'},
+            dead      : false,
+            detectedAt: 1
+        });
+
+        expect(deps.resolverFor('s3')).toBe(resolver);
+
+        expect(await resolver.resolve('s3', 'password', 'real', 'keep-server')).toEqual({resolved: true});
+
+        expect(ApiRepository.findById).toHaveBeenCalledWith('s3');
+        expect(created[0].request.path).toBe('1.0/password/show');
+        expect(created[0].request.body).toEqual({id: 'real'});
+        expect(created[0].request._offlineBypass).toBe(true);
+    });
 });

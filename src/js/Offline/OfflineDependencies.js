@@ -1,5 +1,6 @@
 import CacheStore from '@js/Offline/CacheStore';
 import VaultCache from '@js/Offline/VaultCache';
+import ConflictResolver from '@js/Offline/ConflictResolver';
 import MutationQueue from '@js/Offline/MutationQueue';
 import OfflineService from '@js/Offline/OfflineService';
 import SystemService from '@js/Services/SystemService';
@@ -43,10 +44,41 @@ export default {
         await OfflineService.loadState();
         OfflineService.watchRemoteState(SystemService.getBrowserApi().storage?.session);
 
+        // Resolving a conflict needs the server version, and the resolver only passes the item to fetchRemote,
+        // so a resolver is bound to one server. The instances are cached because ConflictResolver guards
+        // concurrent resolutions per instance: a fresh resolver per message would apply a policy twice.
+        let resolvers = new Map();
+
         instance = {
             store,
             cache,
             service: OfflineService,
+            /**
+             * @param {String} serverId
+             * @return {ConflictResolver}
+             */
+            resolverFor(serverId) {
+                if(!resolvers.has(serverId)) {
+                    resolvers.set(serverId, new ConflictResolver({
+                        store,
+                        cache,
+                        fetchRemote: async (itemType, itemId) => {
+                            let client  = await resolveClient(serverId),
+                                request = client.getRequest(`1.0/${itemType}/show`).setData({id: itemId});
+
+                            // The resolver compares against the server version, so the read has to reach the
+                            // server instead of being answered from the cache.
+                            request._offlineBypass = true;
+
+                            let response = await request.send();
+
+                            return response.getData();
+                        }
+                    }));
+                }
+
+                return resolvers.get(serverId);
+            },
             queue  : new MutationQueue({
                 store,
                 cache,

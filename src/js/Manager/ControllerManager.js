@@ -382,6 +382,20 @@ class ControllerManager {
                 await this._executeController(module, message, reply);
             }
         );
+        MessageService.listen(
+            'offline.conflicts.list',
+            async (message, reply) => {
+                let module = await import(/* webpackChunkName: "OfflineConflictsList" */ '@js/Controller/Offline/Conflicts/List');
+                await this._executeController(module, message, reply);
+            }
+        );
+        MessageService.listen(
+            'offline.conflicts.resolve',
+            async (message, reply) => {
+                let module = await import(/* webpackChunkName: "OfflineConflictsResolve" */ '@js/Controller/Offline/Conflicts/Resolve');
+                await this._executeController(module, message, reply);
+            }
+        );
     }
 
     /**
